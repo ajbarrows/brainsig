@@ -6,7 +6,6 @@ import pytest
 
 from brainsig.neural_dataset import NeuralSignatureDataset
 
-
 @pytest.fixture
 def paired_dfs():
     """Create paired condition DataFrames with subject IDs."""
@@ -57,9 +56,9 @@ class TestNeuralSignatureDatasetShapes:
             cond1, cond0, subject_id_col="subject_id",
             test_size=0.2, random_state=42, verbose=False,
         )
-        n_train = int(len(dataset.subject_ids) * 0.8)
-        # Allow for rounding
-        assert dataset.X_train.shape[0] == 2 * (len(dataset.subject_ids) - dataset.X_test.shape[0] // 2)
+        # 50 subjects, 20% held out: 40 train and 10 test, two rows each
+        assert dataset.X_train.shape[0] == 2 * 40
+        assert dataset.X_test.shape[0] == 2 * 10
 
     def test_x_train_is_double_subjects(self, paired_dfs):
         cond1, cond0 = paired_dfs
@@ -163,14 +162,14 @@ class TestDuckTypeCompatibility:
         )
         assert dataset.target_labels == {"condition": [0, 1]}
 
-    def test_has_preprocessor(self, paired_dfs):
+    def test_has_feature_cols(self, paired_dfs):
         cond1, cond0 = paired_dfs
         dataset = NeuralSignatureDataset(
             cond1, cond0, subject_id_col="subject_id",
             random_state=42, verbose=False,
         )
-        assert hasattr(dataset, "preprocessor")
-        assert dataset.preprocessor is not None
+        assert dataset.feature_cols == [f"feat_{i}" for i in range(10)]
+        assert dataset.covariate_cols == []
 
     def test_has_train_test_arrays(self, paired_dfs):
         cond1, cond0 = paired_dfs
@@ -308,3 +307,113 @@ class TestReproducibility:
         )
         # Very unlikely to be the same split
         assert not np.array_equal(ds1.X_train, ds2.X_train)
+
+
+class TestRawData:
+    """Data stay raw; scaling and residualization happen in the model pipeline."""
+
+    def test_x_train_is_raw(self, paired_dfs):
+        cond1, cond0 = paired_dfs
+        ds = NeuralSignatureDataset(
+            cond1, cond0, subject_id_col="subject_id",
+            random_state=42, verbose=False,
+        )
+        assert isinstance(ds.X_train, pd.DataFrame)
+        first = ds.subjects_train[0]
+        raw = cond1.set_index("subject_id").loc[first, ds.feature_cols]
+        np.testing.assert_allclose(ds.X_train.iloc[0].to_numpy(), raw.to_numpy())
+
+    def test_condition0_rows_follow_condition1_rows(self, paired_dfs):
+        cond1, cond0 = paired_dfs
+        ds = NeuralSignatureDataset(
+            cond1, cond0, subject_id_col="subject_id",
+            random_state=42, verbose=False,
+        )
+        n = len(ds.y_train) // 2
+        np.testing.assert_array_equal(ds.subjects_train[:n], ds.subjects_train[n:])
+        raw0 = cond0.set_index("subject_id").loc[ds.subjects_train[n], ds.feature_cols]
+        np.testing.assert_allclose(ds.X_train.iloc[n].to_numpy(), raw0.to_numpy())
+
+
+class TestCovariates:
+    """Covariates are kept raw in X, but are not features."""
+
+    def test_covariates_in_x_not_features(self, neural_dataset):
+        ds = neural_dataset
+        assert ds.covariate_cols == ["site", "age"]
+        assert "site" not in ds.feature_cols
+        assert "age" not in ds.feature_cols
+        assert {"site", "age"} <= set(ds.X_train.columns)
+        assert isinstance(ds.X_train["site"].dtype, pd.CategoricalDtype)
+
+    def test_identifier_columns_removed(self, neural_dataset):
+        for col in ("subject_id", "family"):
+            assert col not in neural_dataset.X_train.columns
+
+    def test_invalid_covariate_col_raises(self, paired_dfs):
+        cond1, cond0 = paired_dfs
+        with pytest.raises(ValueError, match="covariate_cols"):
+            NeuralSignatureDataset(
+                cond1, cond0, subject_id_col="subject_id",
+                covariate_cols=["nonexistent"],
+                verbose=False,
+            )
+
+
+class TestGroups:
+    """Families (or subjects) stay on one side of the train/test split."""
+
+    def test_families_not_split(self, neural_dataset):
+        ds = neural_dataset
+        split_per_family = pd.Series(ds.split).groupby(ds.groups).nunique()
+        assert (split_per_family == 1).all()
+        assert not set(ds.groups_train) & set(ds.groups_test)
+
+    def test_subjects_not_split(self, neural_dataset):
+        ds = neural_dataset
+        assert not set(ds.subjects_train) & set(ds.subjects_test)
+
+    def test_split_attribute(self, neural_dataset):
+        ds = neural_dataset
+        assert set(ds.split) == {"train", "test"}
+        assert (ds.split == "train").sum() == len(ds.y_train) // 2
+        assert (ds.split == "test").sum() == len(ds.y_test) // 2
+
+    def test_default_groups_are_subjects(self, paired_dfs):
+        cond1, cond0 = paired_dfs
+        ds = NeuralSignatureDataset(
+            cond1, cond0, subject_id_col="subject_id",
+            random_state=42, verbose=False,
+        )
+        np.testing.assert_array_equal(ds.groups, ds.subject_ids)
+
+    def test_missing_group_becomes_own_group(self, paired_dfs_cov):
+        cond1, cond0 = paired_dfs_cov
+        cond1 = cond1.copy()
+        cond0 = cond0.copy()
+        cond1.loc[0, "family"] = None
+        cond0.loc[0, "family"] = None
+        ds = NeuralSignatureDataset(
+            cond1, cond0, subject_id_col="subject_id", group_col="family",
+            covariate_cols=["site", "age"], random_state=0, verbose=False,
+        )
+        assert ds.groups[0] == "solo_sub-000"
+        assert ds.dropped_summary["subjects_dropped"] == 0
+
+    def test_mismatched_groups_raise(self, paired_dfs_cov):
+        cond1, cond0 = paired_dfs_cov
+        cond0 = cond0.copy()
+        cond0.loc[0, "family"] = "other"
+        with pytest.raises(ValueError, match="Group labels do not match"):
+            NeuralSignatureDataset(
+                cond1, cond0, subject_id_col="subject_id", group_col="family",
+                verbose=False,
+            )
+
+    def test_test_size_zero(self, paired_dfs):
+        cond1, cond0 = paired_dfs
+        ds = NeuralSignatureDataset(
+            cond1, cond0, subject_id_col="subject_id", test_size=0, verbose=False,
+        )
+        assert len(ds.y_test) == 0
+        assert (ds.split == "train").all()

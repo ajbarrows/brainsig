@@ -5,7 +5,12 @@ on:
     types: [published]
 
 jobs:
+  tests:
+    name: Full test suite
+    uses: ./.github/workflows/test.yml
+
   build:
+    needs: [tests]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -19,8 +24,15 @@ jobs:
       - name: Install hatch
         uses: pypa/hatch@install
 
-      - name: Run tests
-        run: hatch run +py=3.11 test:run
+      - name: Check the release tag matches the package version
+        shell: bash
+        run: |
+          version="$(hatch version)"
+          tag="${GITHUB_REF_NAME#v}"
+          if [ "$version" != "$tag" ]; then
+            echo "::error::Release tag ${GITHUB_REF_NAME} does not match the version in pyproject.toml (${version})."
+            exit 1
+          fi
 
       - name: Build package
         run: hatch build

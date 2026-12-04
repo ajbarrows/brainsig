@@ -52,6 +52,10 @@ language = "en"
 myst_enable_extensions = ["html_image"]
 
 # AutoAPI configuration - automatically generates API docs from source code
+# Render "Attributes" docstring sections as fields, so attributes are not
+# documented twice (once from the docstring, once from the code).
+napoleon_use_ivar = True
+
 autoapi_dirs = ["../src/brainsig"]
 autoapi_type = "python"
 autoapi_options = [
@@ -59,7 +63,6 @@ autoapi_options = [
     "undoc-members",
     "show-inheritance",
     "show-module-summary",
-    "imported-members",
 ]
 autoapi_ignore = ["*/_version.py"]
 # We manually add the toctree entry in index.md for better control

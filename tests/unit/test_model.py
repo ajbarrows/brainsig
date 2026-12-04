@@ -5,8 +5,7 @@ import pandas as pd
 import pytest
 
 from brainsig.dataset import Dataset
-from brainsig.model import ElasticNetClassifier, NeuralSignature
-
+from brainsig.model import ElasticNetClassifier
 
 @pytest.fixture
 def binary_dataset():
@@ -48,31 +47,37 @@ class TestElasticNetClassifierInitialization:
     """Test ElasticNetClassifier initialization."""
 
     def test_default_initialization(self):
-        """Test default initialization parameters."""
+        """Defaults match brain_signature's BPt search."""
         classifier = ElasticNetClassifier()
 
-        assert classifier.inner_folds == 5
+        assert classifier.inner_folds == 3
         assert classifier.outer_folds == 5
-        assert classifier.inner_scoring == "roc_auc_ovr"
-        assert classifier.max_iter == 1000
+        assert classifier.inner_scoring == "matthews_corrcoef"
+        assert classifier.n_iter == 10
+        assert classifier.c_range == (1e-5, 1e5)
+        assert classifier.l1_ratio_range == (0.01, 1.0)
+        assert classifier.class_weights == (None, "balanced")
+        assert classifier.max_iter == 100
         assert classifier.n_jobs == -1
         assert classifier.random_state == 42
 
     def test_custom_parameters(self):
         """Test initialization with custom parameters."""
         classifier = ElasticNetClassifier(
-            inner_folds=3,
+            inner_folds=2,
             outer_folds=4,
-            cs=[0.1, 1.0],
-            l1_ratios=[0.5, 1.0],
+            n_iter=3,
+            c_range=(0.1, 10),
+            l1_ratio_range=(0.5, 1.0),
             max_iter=500,
             random_state=123,
         )
 
-        assert classifier.inner_folds == 3
+        assert classifier.inner_folds == 2
         assert classifier.outer_folds == 4
-        assert classifier.Cs == [0.1, 1.0]
-        assert classifier.l1_ratios == [0.5, 1.0]
+        assert classifier.n_iter == 3
+        assert classifier.c_range == (0.1, 10)
+        assert classifier.l1_ratio_range == (0.5, 1.0)
         assert classifier.max_iter == 500
         assert classifier.random_state == 123
 
@@ -80,10 +85,19 @@ class TestElasticNetClassifierInitialization:
         """Test that CV schemes are properly initialized."""
         classifier = ElasticNetClassifier()
 
-        assert classifier.inner_cv is not None
-        assert classifier.outer_cv is not None
-        assert classifier.inner_cv.n_splits == 5
+        assert classifier.inner_cv.n_splits == 3
         assert classifier.outer_cv.n_splits == 5
+
+    def test_search_space(self):
+        """The search samples C, l1_ratio and class_weight like BPt."""
+        search = ElasticNetClassifier(n_iter=7).define_model()
+        dists = search.param_distributions
+        assert search.n_iter == 7
+        assert dists["class_weight"] == [None, "balanced"]
+        assert dists["C"].support() == (1e-5, 1e5)
+        assert dists["l1_ratio"].support() == (0.01, 1.0)
+        assert search.estimator.solver == "saga"
+        assert search.estimator.max_iter == 100
 
 
 class TestElasticNetClassifierFitting:
@@ -161,7 +175,8 @@ class TestElasticNetClassifierPrediction:
         # Probabilities should sum to 1
         np.testing.assert_array_almost_equal(y_proba.sum(axis=1), 1.0)
         # Probabilities should be in [0, 1]
-        assert (y_proba >= 0).all() and (y_proba <= 1).all()
+        assert (y_proba >= 0).all()
+        assert (y_proba <= 1).all()
 
 
 class TestElasticNetClassifierCrossValidation:
@@ -229,192 +244,62 @@ class TestElasticNetClassifierCoefficients:
         coefs_normal = classifier.get_cv_coefs(binary_dataset, exponentiate=False)
         coefs_exp = classifier.get_cv_coefs(binary_dataset, exponentiate=True)
 
-        # Exponentiated coefs should be positive
-        numeric_cols = coefs_exp.select_dtypes(include=[np.number]).columns
-        assert (coefs_exp[numeric_cols] > 0).all().all()
+        # Odds ratios are the exponentiated coefficients
+        pd.testing.assert_frame_equal(coefs_exp, np.exp(coefs_normal))
+        assert (coefs_exp > 0).all().all()
 
 
-class TestNeuralSignatureInitialization:
-    """Test NeuralSignature initialization."""
-
-    def test_default_initialization(self):
-        """Test default NeuralSignature initialization."""
-        neural_sig = NeuralSignature()
-
-        assert neural_sig.classifier is not None
-        assert isinstance(neural_sig.classifier, ElasticNetClassifier)
-        assert neural_sig.signature_scores is None
-
-    def test_binary_scoring_defaults(self):
-        """Test that binary scoring is used by default."""
-        neural_sig = NeuralSignature()
-
-        # Should use binary 'roc_auc' instead of 'roc_auc_ovr'
-        assert neural_sig.classifier.inner_scoring == "roc_auc"
-        assert neural_sig.classifier.outer_scoring["auc"] == "roc_auc"
 
 
-class TestNeuralSignatureFitting:
-    """Test NeuralSignature fitting."""
+class TestElasticNetClassifierReports:
+    """Score tables and ROC curves for binary and multiclass targets."""
 
-    def test_fit(self, binary_dataset):
-        """Test fitting neural signature model."""
-        neural_sig = NeuralSignature(random_state=42)
-        neural_sig.fit(binary_dataset)
-
-        assert len(neural_sig.classifier.models) == 1
-        assert "target" in neural_sig.classifier.models
-
-
-class TestNeuralSignatureScoreComputation:
-    """Test neural signature score computation."""
-
-    def test_compute_signature_scores(self, binary_dataset):
-        """Test computing signature scores."""
-        neural_sig = NeuralSignature(random_state=42)
-        neural_sig.fit(binary_dataset)
-
-        # Create dummy condition data
-        n_subjects = 20
-        n_features = binary_dataset.X_train.shape[1]
-        condition1_data = np.random.randn(n_subjects, n_features)
-        condition0_data = np.random.randn(n_subjects, n_features)
-
-        scores = neural_sig.compute_signature_scores(condition1_data, condition0_data)
-
-        assert isinstance(scores, pd.DataFrame)
-        assert "subject_id" in scores.columns
-        assert "condition1_prob" in scores.columns
-        assert "condition0_prob" in scores.columns
-        assert "signature_score" in scores.columns
-        assert len(scores) == n_subjects
-
-    def test_signature_score_calculation(self, binary_dataset):
-        """Test that signature scores are correctly calculated."""
-        neural_sig = NeuralSignature(random_state=42)
-        neural_sig.fit(binary_dataset)
-
-        n_subjects = 20
-        n_features = binary_dataset.X_train.shape[1]
-        condition1_data = np.random.randn(n_subjects, n_features)
-        condition0_data = np.random.randn(n_subjects, n_features)
-
-        scores = neural_sig.compute_signature_scores(condition1_data, condition0_data)
-
-        # Verify calculation: score = P(cond1) - P(cond0)
-        expected_scores = (
-            scores["condition1_prob"].values - scores["condition0_prob"].values
+    @pytest.fixture(params=["binary", "multiclass"])
+    def fitted(self, request, binary_dataset, multiclass_dataset):
+        dataset = {"binary": binary_dataset, "multiclass": multiclass_dataset}[
+            request.param
+        ]
+        classifier = ElasticNetClassifier(
+            inner_folds=2, outer_folds=3, n_iter=3, n_jobs=1, random_state=0,
         )
-        np.testing.assert_array_almost_equal(
-            scores["signature_score"].values, expected_scores
-        )
+        classifier.fit_model(dataset)
+        classifier.predict(dataset)
+        classifier.cross_validate(dataset)
+        return classifier, dataset
 
-    def test_custom_subject_ids(self, binary_dataset):
-        """Test using custom subject IDs."""
-        neural_sig = NeuralSignature(random_state=42)
-        neural_sig.fit(binary_dataset)
+    def test_model_scores(self, fitted):
+        classifier, dataset = fitted
+        scores = classifier.get_model_scores(dataset)
+        n_classes = len(np.unique(dataset.y_test))
+        assert len(scores) == 3 * n_classes  # acc, f1, auc per class
+        assert set(scores["metric"]) == {"acc", "f1", "auc"}
+        assert (scores["partition"] == "test_holdout").all()
+        assert scores["value"].between(0, 1).all()
 
-        n_subjects = 10
-        n_features = binary_dataset.X_train.shape[1]
-        condition1_data = np.random.randn(n_subjects, n_features)
-        condition0_data = np.random.randn(n_subjects, n_features)
-        subject_ids = [f"sub-{i:03d}" for i in range(n_subjects)]
+    def test_cv_model_scores(self, fitted):
+        classifier, dataset = fitted
+        scores = classifier.get_cv_model_scores(dataset)
+        assert set(scores["partition"]) == {"train", "test"}
+        assert set(scores["metric"]) == {"acc", "f1", "auc"}
+        assert set(scores["cv_fold"]) == {0, 1, 2}
 
-        scores = neural_sig.compute_signature_scores(
-            condition1_data, condition0_data, subject_ids=subject_ids
-        )
+    def test_roc_curve(self, fitted):
+        classifier, dataset = fitted
+        curve = classifier.get_roc_curve(dataset)
+        n_classes = len(np.unique(dataset.y_test))
+        expected_labels = n_classes - 1 if n_classes == 2 else n_classes
+        assert curve["target_label"].nunique() == expected_labels
+        assert curve["fpr"].between(0, 1).all()
+        assert curve["tpr"].between(0, 1).all()
 
-        assert list(scores["subject_id"]) == subject_ids
+    def test_cv_roc_curves(self, fitted):
+        classifier, dataset = fitted
+        curves = classifier.get_cv_roc_curves(dataset)
+        assert set(curves["cv_fold"]) == {0, 1, 2}
+        assert set(curves["partition"]) == {"train", "test"}
 
-    def test_error_if_not_fitted(self):
-        """Test that error is raised if model not fitted."""
-        neural_sig = NeuralSignature()
-
-        condition1_data = np.random.randn(10, 5)
-        condition0_data = np.random.randn(10, 5)
-
-        with pytest.raises(ValueError, match="Model must be fitted"):
-            neural_sig.compute_signature_scores(condition1_data, condition0_data)
-
-    def test_error_if_shape_mismatch(self, binary_dataset):
-        """Test that error is raised if data shapes don't match."""
-        neural_sig = NeuralSignature(random_state=42)
-        neural_sig.fit(binary_dataset)
-
-        n_features = binary_dataset.X_train.shape[1]
-        condition1_data = np.random.randn(10, n_features)
-        condition0_data = np.random.randn(15, n_features)  # Different number of subjects
-
-        with pytest.raises(ValueError, match="Data shapes must match"):
-            neural_sig.compute_signature_scores(condition1_data, condition0_data)
-
-    def test_error_if_subject_ids_mismatch(self, binary_dataset):
-        """Test error if number of subject_ids doesn't match data."""
-        neural_sig = NeuralSignature(random_state=42)
-        neural_sig.fit(binary_dataset)
-
-        n_features = binary_dataset.X_train.shape[1]
-        condition1_data = np.random.randn(10, n_features)
-        condition0_data = np.random.randn(10, n_features)
-        subject_ids = ["sub1", "sub2"]  # Only 2 IDs for 10 subjects
-
-        with pytest.raises(ValueError, match="Number of subject_ids"):
-            neural_sig.compute_signature_scores(
-                condition1_data, condition0_data, subject_ids=subject_ids
-            )
-
-
-class TestNeuralSignatureCVScores:
-    """Test CV signature score computation."""
-
-    def test_get_cv_signature_scores_error_if_no_cv(self, binary_dataset):
-        """Test error if CV not performed."""
-        neural_sig = NeuralSignature(random_state=42)
-        neural_sig.fit(binary_dataset)
-
-        condition1_indices = np.array([0, 1, 2])
-        condition0_indices = np.array([3, 4, 5])
-
-        with pytest.raises(ValueError, match="Must run cross_validate"):
-            neural_sig.get_cv_signature_scores(
-                binary_dataset, condition1_indices, condition0_indices
-            )
-
-
-class TestNeuralSignatureHelperMethods:
-    """Test helper methods."""
-
-    def test_get_coefficients(self, binary_dataset):
-        """Test getting model coefficients."""
-        neural_sig = NeuralSignature(random_state=42)
-        neural_sig.cross_validate(binary_dataset)
-
-        coefs = neural_sig.get_coefficients(binary_dataset)
-
-        assert isinstance(coefs, pd.DataFrame)
-        assert len(coefs) > 0
-
-    def test_get_cv_model_scores(self, binary_dataset):
-        """Test getting per-fold CV performance scores."""
-        neural_sig = NeuralSignature(random_state=42)
-        neural_sig.cross_validate(binary_dataset)
-
-        scores = neural_sig.get_cv_model_scores(binary_dataset)
-
-        assert isinstance(scores, pd.DataFrame)
-        assert "metric" in scores.columns
-        assert "value" in scores.columns
-        assert "cv_fold" in scores.columns
-        assert "partition" in scores.columns
-
-    def test_get_model_scores(self, binary_dataset):
-        """Test getting fit statistics for the full-dataset model."""
-        neural_sig = NeuralSignature(random_state=42)
-        neural_sig.fit(binary_dataset)
-
-        scores = neural_sig.get_model_scores(binary_dataset)
-
-        assert isinstance(scores, pd.DataFrame)
-        assert "metric" in scores.columns
-        assert "value" in scores.columns
-        assert "partition" in scores.columns
+    def test_reports_empty_before_fitting(self, binary_dataset):
+        classifier = ElasticNetClassifier()
+        assert classifier.get_model_scores(binary_dataset).empty
+        assert classifier.get_roc_curve(binary_dataset).empty
+        assert classifier.get_cv_model_scores(binary_dataset).empty
