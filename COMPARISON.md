@@ -62,8 +62,8 @@ Positive weights mean a feature is higher in condition 1 than in condition 0.
 **Sign fix.** Both projects once used `predict_proba(X)[:, 0]`
 (P(condition 0)), which reversed the sign of every weight relative to the
 signature scores. `brain_signature` fixed this in commit `2ef14d2`; `brainsig`
-fixed it in 0.4.0. Maps produced by earlier `brainsig` versions have every
-sign reversed.
+fixed it in 0.4.0. In `brainsig` the bug existed only on the unreleased 0.3.0
+`harmonize` branch, so no released version produced reversed maps.
 
 `brainsig` computes the map over numeric features only. `brain_signature`'s
 features are all numeric.
