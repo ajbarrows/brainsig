@@ -63,10 +63,16 @@ This release changes the API.
 - `get_signature_scores(dataset, source="refit" | "oof")`: scores every
   subject, with a `split` column.
 - `brainsig.cv`: `GroupedKFold` and `group_train_test_split`.
-- `scipy` is now a declared dependency.
+- `scipy` and `joblib`, which `brainsig` imports directly, are now declared
+  dependencies (both were already installed through scikit-learn).
 
 ### Development
 
+- Removed unused dependencies: `ipykernel` (it was a required install
+  dependency on `main` after 0.2.1, but no release included it), the
+  `reliability` extra (`pyrelimri`), `sphinx-design`, `sphinx-copybutton`,
+  `pytest-raises` and `pytest-xdist`. The `build` extra is gone; the hatch
+  `build` and `audit` environments list `twine` and `pip-audit` directly.
 - The test workflow runs on every pull request and push to `main`: ruff,
   pydoclint, a documentation build with warnings as errors, a package build
   check and a dependency audit, then the tests on Linux, macOS and Windows with

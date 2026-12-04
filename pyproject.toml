@@ -33,11 +33,11 @@ classifiers = [
 keywords = []
 
 dependencies = [
+    "joblib>=1.1.1",
     "numpy>=1.24",
-    "pandas>=2.0", 
+    "pandas>=2.0",
     "scikit-learn>=1.3",
     "scipy>=1.5",
-    "ipykernel"
 ]
 
 [project.urls]
@@ -51,7 +51,6 @@ Download = "https://pypi.org/project/brainsig/#files"
 dev = [
     "hatch",
     "pre-commit",
-    "ipykernel"
 ]
 
 docs = [
@@ -60,30 +59,17 @@ docs = [
     "pydata-sphinx-theme~=0.16",
     "sphinx-autobuild>=2024.10.3",
     "sphinx-autoapi>=3.6.0",
-    "sphinx-design>=0.6.1",
-    "sphinx-copybutton>=0.5.2",
 ]
 
-build = [
-    "pip-audit",
-    "pip",
-    "twine",
-]
 tests = [
     "pytest",
     "pytest-cov",
-    "pytest-raises",
     "pytest-randomly",
-    "pytest-xdist",
 ]
 
 style = [
     "pydoclint",
     "ruff",
-]
-
-reliability = [
-    "pyrelimri>=2.2.3",
 ]
 
 
@@ -112,7 +98,6 @@ packages = ["src/brainsig"]
 ######## Configure pytest for your test suite ########
 [tool.pytest.ini_options]
 testpaths = ["tests"] # Tells pytest what directory tests are in
-markers = ["raises"] # Tells pytest to not raise a warning if you use @pytest.mark.raises
 
 [tool.coverage.paths]
 source = [
@@ -301,8 +286,8 @@ check = ["docstrings", "code"]
 
 [tool.hatch.envs.audit]
 description = """Check dependencies for security vulnerabilities."""
-features = [
-    "build",
+dependencies = [
+    "pip-audit",
 ]
 
 [tool.hatch.envs.audit.scripts]
