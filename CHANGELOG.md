@@ -5,7 +5,7 @@ All notable changes to `brainsig` are recorded here. The format follows
 [Semantic Versioning](https://semver.org/) (before 1.0.0, a minor version may
 break the API).
 
-## [0.4.0] - Unreleased
+## [0.4.0] - 2026-12-04
 
 Brings the `NeuralSignature` pipeline into line with `brain_signature`, the
 reference implementation. `COMPARISON.md` maps each step between the two.
@@ -131,7 +131,7 @@ Developed on the `harmonize` branch and never tagged or merged; superseded by
 
 First release: `Dataset`, `ElasticNetClassifier` and `NeuralSignature`.
 
-[0.4.0]: https://github.com/ajbarrows/brainsig/compare/v0.2.1...match-brain-signature
+[0.4.0]: https://github.com/ajbarrows/brainsig/compare/v0.2.1...v0.4.0
 [0.2.1]: https://github.com/ajbarrows/brainsig/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/ajbarrows/brainsig/compare/v0.1.0-beta...v0.2.0
 [0.1.0-beta]: https://github.com/ajbarrows/brainsig/releases/tag/v0.1.0-beta

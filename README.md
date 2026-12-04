@@ -25,12 +25,7 @@ between the two.
 pip install brainsig
 ```
 
-The example below uses the 0.4.0 API. Until 0.4.0 is on PyPI, install it from
-GitHub:
-
-```bash
-pip install git+https://github.com/ajbarrows/brainsig.git
-```
+The example below needs version 0.4.0 or later.
 
 ## Quick start
 
