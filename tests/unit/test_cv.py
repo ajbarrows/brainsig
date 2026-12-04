@@ -6,7 +6,6 @@ from sklearn.model_selection import KFold
 
 from brainsig.cv import GroupedKFold, group_train_test_split
 
-
 @pytest.fixture
 def groups():
     """Forty rows in fifteen unequal groups."""
@@ -20,9 +19,8 @@ class TestGroupedKFold:
             assert not set(groups[train]) & set(groups[test])
 
     def test_every_row_tested_once(self, groups):
-        test_rows = np.concatenate(
-            [t for _, t in GroupedKFold(5, random_state=0).split(groups, groups=groups)],
-        )
+        folds = GroupedKFold(5, random_state=0).split(groups, groups=groups)
+        test_rows = np.concatenate([t for _, t in folds])
         np.testing.assert_array_equal(np.sort(test_rows), np.arange(len(groups)))
 
     def test_matches_bpt_kfold_over_unique_groups(self, groups):

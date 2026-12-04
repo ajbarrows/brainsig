@@ -9,8 +9,7 @@ from brainsig.model import NeuralSignature
 from brainsig.neural_dataset import NeuralSignatureDataset
 from brainsig.residualizer import LinearResidualizer
 
-
-def small_sig(**kwargs) -> NeuralSignature:
+def small_sig(**kwargs: object) -> NeuralSignature:
     """Fast NeuralSignature for tests."""
     params = {
         "inner_folds": 2,
@@ -160,7 +159,7 @@ class TestCrossValidate:
         assert list(coefs.columns) == ds.feature_cols
         assert (sig.get_coefficients(exponentiate=True) > 0).all().all()
 
-    def test_requires_cv(self, neural_dataset):
+    def test_requires_cv(self):
         sig = small_sig()
         for method in (sig.get_cv_model_scores, sig.get_coefficients):
             with pytest.raises(ValueError, match="cross_validate"):

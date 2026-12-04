@@ -5,8 +5,7 @@ import pandas as pd
 import pytest
 
 from brainsig.dataset import Dataset
-from brainsig.model import ElasticNetClassifier, NeuralSignature
-
+from brainsig.model import ElasticNetClassifier
 
 @pytest.fixture
 def binary_dataset():
@@ -176,7 +175,8 @@ class TestElasticNetClassifierPrediction:
         # Probabilities should sum to 1
         np.testing.assert_array_almost_equal(y_proba.sum(axis=1), 1.0)
         # Probabilities should be in [0, 1]
-        assert (y_proba >= 0).all() and (y_proba <= 1).all()
+        assert (y_proba >= 0).all()
+        assert (y_proba <= 1).all()
 
 
 class TestElasticNetClassifierCrossValidation:
@@ -244,8 +244,62 @@ class TestElasticNetClassifierCoefficients:
         coefs_normal = classifier.get_cv_coefs(binary_dataset, exponentiate=False)
         coefs_exp = classifier.get_cv_coefs(binary_dataset, exponentiate=True)
 
-        # Exponentiated coefs should be positive
-        numeric_cols = coefs_exp.select_dtypes(include=[np.number]).columns
-        assert (coefs_exp[numeric_cols] > 0).all().all()
+        # Odds ratios are the exponentiated coefficients
+        pd.testing.assert_frame_equal(coefs_exp, np.exp(coefs_normal))
+        assert (coefs_exp > 0).all().all()
 
 
+
+
+class TestElasticNetClassifierReports:
+    """Score tables and ROC curves for binary and multiclass targets."""
+
+    @pytest.fixture(params=["binary", "multiclass"])
+    def fitted(self, request, binary_dataset, multiclass_dataset):
+        dataset = {"binary": binary_dataset, "multiclass": multiclass_dataset}[
+            request.param
+        ]
+        classifier = ElasticNetClassifier(
+            inner_folds=2, outer_folds=3, n_iter=3, n_jobs=1, random_state=0,
+        )
+        classifier.fit_model(dataset)
+        classifier.predict(dataset)
+        classifier.cross_validate(dataset)
+        return classifier, dataset
+
+    def test_model_scores(self, fitted):
+        classifier, dataset = fitted
+        scores = classifier.get_model_scores(dataset)
+        n_classes = len(np.unique(dataset.y_test))
+        assert len(scores) == 3 * n_classes  # acc, f1, auc per class
+        assert set(scores["metric"]) == {"acc", "f1", "auc"}
+        assert (scores["partition"] == "test_holdout").all()
+        assert scores["value"].between(0, 1).all()
+
+    def test_cv_model_scores(self, fitted):
+        classifier, dataset = fitted
+        scores = classifier.get_cv_model_scores(dataset)
+        assert set(scores["partition"]) == {"train", "test"}
+        assert set(scores["metric"]) == {"acc", "f1", "auc"}
+        assert set(scores["cv_fold"]) == {0, 1, 2}
+
+    def test_roc_curve(self, fitted):
+        classifier, dataset = fitted
+        curve = classifier.get_roc_curve(dataset)
+        n_classes = len(np.unique(dataset.y_test))
+        expected_labels = n_classes - 1 if n_classes == 2 else n_classes
+        assert curve["target_label"].nunique() == expected_labels
+        assert curve["fpr"].between(0, 1).all()
+        assert curve["tpr"].between(0, 1).all()
+
+    def test_cv_roc_curves(self, fitted):
+        classifier, dataset = fitted
+        curves = classifier.get_cv_roc_curves(dataset)
+        assert set(curves["cv_fold"]) == {0, 1, 2}
+        assert set(curves["partition"]) == {"train", "test"}
+
+    def test_reports_empty_before_fitting(self, binary_dataset):
+        classifier = ElasticNetClassifier()
+        assert classifier.get_model_scores(binary_dataset).empty
+        assert classifier.get_roc_curve(binary_dataset).empty
+        assert classifier.get_cv_model_scores(binary_dataset).empty

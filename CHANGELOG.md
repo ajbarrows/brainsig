@@ -65,6 +65,19 @@ This release changes the API.
 - `brainsig.cv`: `GroupedKFold` and `group_train_test_split`.
 - `scipy` is now a declared dependency.
 
+### Development
+
+- The test workflow runs on every pull request and push to `main`: ruff,
+  pydoclint, a documentation build with warnings as errors, a package build
+  check and a dependency audit, then the tests on Linux, macOS and Windows with
+  Python 3.10 and 3.13. All of these pass.
+- The release workflow runs the full test workflow before publishing, and
+  stops if the release tag does not match the version in `pyproject.toml`.
+- Removed the Codecov upload, which used Codecov's retired bash uploader.
+- Every function signature is fully type-annotated, and docstring types match
+  the annotations, as pydoclint now checks.
+- Fixed `hatch run build:check` on hatch 1.10 and later.
+
 ### Removed
 
 - `NeuralSignature.get_cv_signature_scores`; use

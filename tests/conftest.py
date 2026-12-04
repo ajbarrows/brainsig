@@ -6,7 +6,6 @@ from paired_data import make_paired_dfs
 from brainsig.model import NeuralSignature
 from brainsig.neural_dataset import NeuralSignatureDataset
 
-
 @pytest.fixture
 def paired_dfs_cov():
     """Paired DataFrames with subject_id, family, site and age columns."""

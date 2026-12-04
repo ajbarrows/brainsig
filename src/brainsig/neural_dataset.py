@@ -39,16 +39,16 @@ class NeuralSignatureDataset:
     condition0_df : pd.DataFrame
         DataFrame for condition 0 (negative class). Must have the same rows
         and columns as *condition1_df*.
-    subject_id_col : str or None, default=None
+    subject_id_col : str | None, default=None
         Column holding subject identifiers. It is removed from the features.
         Subject IDs must match row by row between the two DataFrames. If None,
         integer indices are used.
-    covariate_cols : list of str or None, default=None
+    covariate_cols : list[str] | None, default=None
         Columns to residualize out of the features inside the model pipeline.
         They never enter the model as predictors. Categorical covariates
         (``category``, string or object dtype), such as site or scanner, are
         dummy coded. If None, no residualization is done.
-    group_col : str or None, default=None
+    group_col : str | None, default=None
         Column holding a grouping variable such as a family ID. Every split
         (train/test, outer CV, inner CV) keeps each group together, so
         siblings never fall on both sides. Must match between the two
@@ -60,7 +60,7 @@ class NeuralSignatureDataset:
     test_size : float, default=0.2
         Proportion of groups held out as the test split. ``0`` keeps every
         subject in training.
-    random_state : int or None, default=None
+    random_state : int | None, default=None
         Seed for the train/test split.
     verbose : bool, default=True
         If True, log information about dropped columns and subjects.
@@ -257,7 +257,7 @@ class NeuralSignatureDataset:
             Condition 1 DataFrame.
         cond0 : pd.DataFrame
             Condition 0 DataFrame.
-        col : str or None
+        col : str | None
             Column name, or None.
         label : str
             Name used in the error message for mismatched values.

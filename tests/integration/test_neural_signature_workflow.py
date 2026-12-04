@@ -3,10 +3,9 @@
 import numpy as np
 import pandas as pd
 import pytest
-
-from brainsig import NeuralSignature, NeuralSignatureDataset
 from paired_data import make_paired_dfs
 
+from brainsig import NeuralSignature, NeuralSignatureDataset
 
 def fast_sig() -> NeuralSignature:
     """NeuralSignature with a small search, for speed."""
@@ -15,7 +14,7 @@ def fast_sig() -> NeuralSignature:
     )
 
 
-def build_dataset(cond1, cond0, **kwargs) -> NeuralSignatureDataset:
+def build_dataset(cond1, cond0, **kwargs: object) -> NeuralSignatureDataset:
     """NeuralSignatureDataset with the shared test defaults."""
     params = {
         "subject_id_col": "subject_id",
@@ -63,11 +62,12 @@ class TestEndToEnd:
         cov1 = rng.normal(size=n)
         cov0 = cov1 - 2.0  # covariate differs between conditions
 
-        def frame(cov, shift):
+        def frame(cov: np.ndarray, shift: float) -> pd.DataFrame:
             X = rng.normal(size=(n, 3))
             X[:, 0] += 3.0 * cov  # only covariate-driven
             X[:, 1] += shift
-            return pd.DataFrame(X, columns=["cov_driven", "true_signal", "noise"]).assign(
+            columns = ["cov_driven", "true_signal", "noise"]
+            return pd.DataFrame(X, columns=columns).assign(
                 subject_id=subjects, motion=cov,
             )
 

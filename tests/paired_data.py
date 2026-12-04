@@ -3,7 +3,6 @@
 import numpy as np
 import pandas as pd
 
-
 def make_paired_dfs(
     n_subjects: int = 120,
     n_features: int = 8,

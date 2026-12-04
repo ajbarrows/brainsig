@@ -5,6 +5,8 @@ Reproduces the BPt ``LinearResidualizer`` used in ``brain_signature`` as a
 plain scikit-learn transformer with no BPt dependency.
 """
 
+from __future__ import annotations
+
 import numpy as np
 import pandas as pd
 from sklearn.base import BaseEstimator, TransformerMixin
@@ -32,7 +34,7 @@ class LinearResidualizer(BaseEstimator, TransformerMixin):
 
     Parameters
     ----------
-    covariate_cols : list of str
+    covariate_cols : list[str]
         Column names to treat as covariates. These columns must be present in
         every DataFrame passed to ``fit`` and ``transform``. They are removed
         from the output.
@@ -120,7 +122,7 @@ class LinearResidualizer(BaseEstimator, TransformerMixin):
             self.means_ = covars.mean(axis=0)
         return covars - self.means_
 
-    def fit(self, X: pd.DataFrame, y=None) -> "LinearResidualizer":  # noqa: ARG002
+    def fit(self, X: pd.DataFrame, y: None = None) -> LinearResidualizer:  # noqa: ARG002
         """
         Fit OLS of the features on the covariates using the training data.
 
@@ -128,7 +130,7 @@ class LinearResidualizer(BaseEstimator, TransformerMixin):
         ----------
         X : pd.DataFrame
             Training data containing both covariate columns and feature columns.
-        y : None
+        y : None, default=None
             Unused; present for scikit-learn API compatibility.
 
         Returns
@@ -152,7 +154,7 @@ class LinearResidualizer(BaseEstimator, TransformerMixin):
         self.reg_ = LinearRegression(fit_intercept=True).fit(C, F)
         return self
 
-    def transform(self, X: pd.DataFrame, y=None) -> pd.DataFrame:  # noqa: ARG002
+    def transform(self, X: pd.DataFrame, y: None = None) -> pd.DataFrame:  # noqa: ARG002
         """
         Residualize features and return a DataFrame without covariate columns.
 
@@ -160,7 +162,7 @@ class LinearResidualizer(BaseEstimator, TransformerMixin):
         ----------
         X : pd.DataFrame
             Data containing both covariate columns and feature columns.
-        y : None
+        y : None, default=None
             Unused; present for scikit-learn API compatibility.
 
         Returns
@@ -171,10 +173,10 @@ class LinearResidualizer(BaseEstimator, TransformerMixin):
 
         Raises
         ------
-        sklearn.exceptions.NotFittedError
-            If ``fit`` has not been called.
         ValueError
-            If any ``covariate_cols`` are absent from ``X``.
+            If any ``covariate_cols`` are absent from ``X``. If ``fit`` has not
+            been called, scikit-learn's ``NotFittedError`` (a ``ValueError``
+            subclass) is raised.
         """
         check_is_fitted(self, "reg_")
         missing = [c for c in self.covariate_cols if c not in X.columns]
@@ -187,13 +189,13 @@ class LinearResidualizer(BaseEstimator, TransformerMixin):
         residuals = F - self.reg_.predict(C) + self.reg_.intercept_
         return pd.DataFrame(residuals, index=X.index, columns=self.feature_cols_)
 
-    def get_feature_names_out(self, input_features=None) -> np.ndarray:  # noqa: ARG002
+    def get_feature_names_out(self, input_features: None = None) -> np.ndarray:  # noqa: ARG002
         """
         Return the output feature names (the non-covariate columns).
 
         Parameters
         ----------
-        input_features : None
+        input_features : None, default=None
             Unused; present for scikit-learn API compatibility.
 
         Returns

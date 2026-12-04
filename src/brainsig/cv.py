@@ -8,8 +8,17 @@ cross-validation. These helpers reproduce BPt's group logic in plain
 scikit-learn.
 """
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 import numpy as np
 from sklearn.model_selection import BaseCrossValidator, GroupShuffleSplit, KFold
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+    from numpy.typing import ArrayLike
 
 class GroupedKFold(BaseCrossValidator):
     """
@@ -24,7 +33,7 @@ class GroupedKFold(BaseCrossValidator):
     ----------
     n_splits : int, default=5
         Number of folds. Must be at least 2.
-    random_state : int or None, default=None
+    random_state : int | None, default=None
         Seed for shuffling the groups.
     """
 
@@ -32,17 +41,19 @@ class GroupedKFold(BaseCrossValidator):
         self.n_splits = n_splits
         self.random_state = random_state
 
-    def get_n_splits(self, X=None, y=None, groups=None) -> int:  # noqa: ARG002
+    def get_n_splits(
+        self, X: object = None, y: object = None, groups: object = None,  # noqa: ARG002
+    ) -> int:
         """
         Return the number of splits.
 
         Parameters
         ----------
-        X : object
+        X : object, default=None
             Ignored; present for scikit-learn API compatibility.
-        y : object
+        y : object, default=None
             Ignored; present for scikit-learn API compatibility.
-        groups : object
+        groups : object, default=None
             Ignored; present for scikit-learn API compatibility.
 
         Returns
@@ -52,18 +63,21 @@ class GroupedKFold(BaseCrossValidator):
         """
         return self.n_splits
 
-    def split(self, X, y=None, groups=None):  # noqa: ARG002
+    def split(
+        self, X: ArrayLike, y: object = None, groups: ArrayLike | None = None,  # noqa: ARG002
+    ) -> Iterator[tuple[np.ndarray, np.ndarray]]:
         """
         Generate train/test row indices, keeping each group in one fold.
 
         Parameters
         ----------
-        X : array-like of shape (n_samples, n_features)
-            Data to split; only its length is used.
-        y : object
+        X : ArrayLike
+            Data to split, shape ``(n_samples, n_features)``; only its length
+            is used.
+        y : object, default=None
             Ignored; present for scikit-learn API compatibility.
-        groups : array-like of shape (n_samples,)
-            Group label of each row.
+        groups : ArrayLike | None, default=None
+            Group label of each row, shape ``(n_samples,)``. Required.
 
         Yields
         ------
@@ -96,7 +110,9 @@ class GroupedKFold(BaseCrossValidator):
             test_mask = np.isin(groups, unique_groups[test_g])
             yield np.flatnonzero(~test_mask), np.flatnonzero(test_mask)
 
-    def _iter_test_indices(self, X=None, y=None, groups=None):  # noqa: ANN202
+    def _iter_test_indices(
+        self, X: object = None, y: object = None, groups: object = None,
+    ) -> Iterator[np.ndarray]:
         for _, test in self.split(X, y, groups):
             yield test
 
@@ -114,11 +130,11 @@ def group_train_test_split(
 
     Parameters
     ----------
-    groups : np.ndarray of shape (n_samples,)
+    groups : np.ndarray
         Group label of each row.
     test_size : float
         Proportion of groups to hold out. ``0`` puts every row in training.
-    random_state : int or None, default=None
+    random_state : int | None, default=None
         Seed for the split.
 
     Returns

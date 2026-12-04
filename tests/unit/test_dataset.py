@@ -4,9 +4,9 @@ import numpy as np
 import pandas as pd
 import pytest
 from sklearn.compose import ColumnTransformer
+from sklearn.preprocessing import MinMaxScaler
 
 from brainsig.dataset import Dataset
-
 
 @pytest.fixture
 def sample_dataframe():
@@ -135,7 +135,8 @@ class TestPreprocessing:
 
         if numeric_indices:
             numeric_features = dataset.X_train[:, numeric_indices]
-            # Scaled values must be of order 1, not the original scale (e.g. income = 50,000)
+            # Scaled values must be of order 1, not the original scale
+            # (e.g. income = 50,000)
             assert np.abs(numeric_features).max() < 10
             # RobustScaler centres on the median: training-set median is exactly 0
             np.testing.assert_allclose(
@@ -172,8 +173,6 @@ class TestPreprocessing:
 
     def test_custom_preprocessor(self, sample_dataframe):
         """Test using a custom preprocessor."""
-        from sklearn.preprocessing import MinMaxScaler
-
         custom_preprocessor = ColumnTransformer(
             [("num", MinMaxScaler(), ["age", "income"])]
         )
@@ -219,7 +218,9 @@ class TestTargetHandling:
         df = pd.DataFrame(
             {
                 "feature1": [1, 2, 3, 4, 5],
-                "target": pd.Categorical(["A", "B", "A", "B", "A"], categories=["A", "B"]),
+                "target": pd.Categorical(
+                    ["A", "B", "A", "B", "A"], categories=["A", "B"],
+                ),
             }
         )
 
@@ -233,7 +234,9 @@ class TestTrainTestSplit:
 
     def test_split_sizes(self, sample_dataframe):
         """Test that train/test split produces correct sizes."""
-        dataset = Dataset(sample_dataframe, target="outcome", test_size=0.2, random_state=42)
+        dataset = Dataset(
+            sample_dataframe, target="outcome", test_size=0.2, random_state=42,
+        )
 
         total_samples = len(sample_dataframe)
         assert dataset.X_train.shape[0] == int(total_samples * 0.8)

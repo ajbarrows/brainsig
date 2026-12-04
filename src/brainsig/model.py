@@ -14,7 +14,10 @@ search of 10 candidates over ``C ~ LogUniform(1e-5, 1e5)``,
 coefficient on 3 inner folds.
 """
 
+from __future__ import annotations
+
 import warnings
+from typing import TYPE_CHECKING
 
 import numpy as np
 import pandas as pd
@@ -40,6 +43,12 @@ from sklearn.preprocessing import OneHotEncoder, RobustScaler, label_binarize
 from brainsig.cv import GroupedKFold
 from brainsig.residualizer import LinearResidualizer
 
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from brainsig.dataset import Dataset
+    from brainsig.neural_dataset import NeuralSignatureDataset
+
 # BPt's "elastic classifier" search space (BPt/default/params/model_params.py)
 DEFAULT_C_RANGE = (1e-5, 1e5)
 DEFAULT_L1_RATIO_RANGE = (0.01, 1.0)
@@ -53,7 +62,9 @@ _SKLEARN_PENALTY_DEPRECATED = tuple(
 ) >= (1, 8)
 
 
-def make_logistic(max_iter: int = 100, random_state: int | None = None):
+def make_logistic(
+    max_iter: int = 100, random_state: int | None = None,
+) -> LogisticRegression:
     """
     Build an elastic net logistic regression with the ``saga`` solver.
 
@@ -61,7 +72,7 @@ def make_logistic(max_iter: int = 100, random_state: int | None = None):
     ----------
     max_iter : int, default=100
         Maximum solver iterations (BPt's default is 100).
-    random_state : int or None, default=None
+    random_state : int | None, default=None
         Seed for the solver.
 
     Returns
@@ -88,14 +99,14 @@ def make_param_distributions(
 
     Parameters
     ----------
-    prefix : str, default=""
+    prefix : str, default=''
         Prefix for parameter names, e.g. ``"classifier__"`` in a pipeline.
-    c_range : tuple of float, default=(1e-5, 1e5)
-        Bounds of the log-uniform distribution for ``C``.
-    l1_ratio_range : tuple of float, default=(0.01, 1.0)
-        Bounds of the uniform distribution for ``l1_ratio``.
-    class_weights : tuple, default=(None, "balanced")
-        Choices for ``class_weight``.
+    c_range : tuple, default=DEFAULT_C_RANGE
+        Bounds of the log-uniform distribution for ``C``: ``(1e-5, 1e5)``.
+    l1_ratio_range : tuple, default=DEFAULT_L1_RATIO_RANGE
+        Bounds of the uniform distribution for ``l1_ratio``: ``(0.01, 1.0)``.
+    class_weights : tuple, default=DEFAULT_CLASS_WEIGHTS
+        Choices for ``class_weight``: ``(None, "balanced")``.
 
     Returns
     -------
@@ -110,13 +121,13 @@ def make_param_distributions(
     }
 
 
-def _final_estimator(estimator) -> LogisticRegression:
+def _final_estimator(estimator: object) -> LogisticRegression:
     """
     Return the fitted logistic regression inside a search and/or pipeline.
 
     Parameters
     ----------
-    estimator : estimator
+    estimator : object
         A fitted ``RandomizedSearchCV``, ``Pipeline`` or ``LogisticRegression``.
 
     Returns
@@ -131,13 +142,13 @@ def _final_estimator(estimator) -> LogisticRegression:
     return estimator
 
 
-def _class_1_index(estimator) -> int:
+def _class_1_index(estimator: object) -> int:
     """
     Return the ``predict_proba`` column for class 1 (condition 1).
 
     Parameters
     ----------
-    estimator : estimator
+    estimator : object
         A fitted classifier with a ``classes_`` attribute.
 
     Returns
@@ -165,17 +176,17 @@ class ElasticNetClassifier:
         Number of folds for outer cross-validation.
     inner_scoring : str, default='matthews_corrcoef'
         Scoring metric for the inner hyperparameter search.
-    outer_scoring : dict or None, default=None
+    outer_scoring : dict | None, default=None
         Scoring metrics for outer CV. If None, uses accuracy, macro F1 and
         one-vs-rest ROC AUC.
     n_iter : int, default=10
         Number of hyperparameter candidates sampled by the random search.
-    c_range : tuple of float, default=(1e-5, 1e5)
-        Bounds of the log-uniform search distribution for ``C``.
-    l1_ratio_range : tuple of float, default=(0.01, 1.0)
-        Bounds of the uniform search distribution for ``l1_ratio``.
-    class_weights : tuple, default=(None, 'balanced')
-        Choices for ``class_weight``.
+    c_range : tuple, default=DEFAULT_C_RANGE
+        Bounds of the log-uniform search distribution for ``C``: ``(1e-5, 1e5)``.
+    l1_ratio_range : tuple, default=DEFAULT_L1_RATIO_RANGE
+        Bounds of the uniform search distribution for ``l1_ratio``: ``(0.01, 1.0)``.
+    class_weights : tuple, default=DEFAULT_CLASS_WEIGHTS
+        Choices for ``class_weight``: ``(None, "balanced")``.
     max_iter : int, default=100
         Maximum number of solver iterations.
     n_jobs : int, default=-1
@@ -282,7 +293,7 @@ class ElasticNetClassifier:
     def _target(self, y: np.ndarray, i: int) -> np.ndarray:
         return y[:, i] if len(self.target_names) > 1 else y.ravel()
 
-    def fit_model(self, dataset, *, keep_dataset: bool = True) -> None:
+    def fit_model(self, dataset: Dataset, *, keep_dataset: bool = True) -> None:
         """
         Fit elastic net models for each target variable.
 
@@ -305,7 +316,7 @@ class ElasticNetClassifier:
                 search.fit(dataset.X_train, self._target(dataset.y_train, i))
             self.models[target_name] = search.best_estimator_
 
-    def predict(self, dataset) -> dict:
+    def predict(self, dataset: Dataset) -> dict:
         """
         Make predictions on test set for all targets.
 
@@ -331,7 +342,7 @@ class ElasticNetClassifier:
 
         return self.predictions
 
-    def cross_validate(self, dataset) -> dict:
+    def cross_validate(self, dataset: Dataset) -> dict:
         """
         Perform nested cross-validation for each target variable.
 
@@ -371,7 +382,9 @@ class ElasticNetClassifier:
 
         return self.cv_results
 
-    def get_cv_coefs(self, dataset, *, exponentiate: bool = False) -> pd.DataFrame:
+    def get_cv_coefs(
+        self, dataset: Dataset, *, exponentiate: bool = False,
+    ) -> pd.DataFrame:
         """
         Extract coefficients from cross-validated models.
 
@@ -428,13 +441,13 @@ class ElasticNetClassifier:
 
         return all_coefs
 
-    def get_model_scores(self, dataset=None) -> pd.DataFrame:  # noqa: ARG002
+    def get_model_scores(self, dataset: Dataset | None = None) -> pd.DataFrame:  # noqa: ARG002
         """
         Get fit statistics for the model trained on the full dataset.
 
         Parameters
         ----------
-        dataset : Dataset or None, default=None
+        dataset : Dataset | None, default=None
             Unused. Kept for API consistency.
 
         Returns
@@ -487,13 +500,13 @@ class ElasticNetClassifier:
 
         return all_scores
 
-    def get_cv_model_scores(self, dataset=None) -> pd.DataFrame:
+    def get_cv_model_scores(self, dataset: Dataset | None = None) -> pd.DataFrame:
         """
         Get fit statistics for each validation fold separately.
 
         Parameters
         ----------
-        dataset : Dataset or None, default=None
+        dataset : Dataset | None, default=None
             Dataset object with target labels for multi-class score interpretation.
 
         Returns
@@ -534,13 +547,13 @@ class ElasticNetClassifier:
 
         return all_scores
 
-    def get_roc_curve(self, dataset=None) -> pd.DataFrame:  # noqa: ARG002
+    def get_roc_curve(self, dataset: Dataset | None = None) -> pd.DataFrame:  # noqa: ARG002
         """
         Get ROC curve data for the model trained on the full dataset.
 
         Parameters
         ----------
-        dataset : Dataset or None, default=None
+        dataset : Dataset | None, default=None
             Unused. Kept for API consistency.
 
         Returns
@@ -565,7 +578,7 @@ class ElasticNetClassifier:
 
         return all_curves.reset_index(drop=True)
 
-    def get_cv_roc_curves(self, dataset) -> pd.DataFrame:
+    def get_cv_roc_curves(self, dataset: Dataset) -> pd.DataFrame:
         """
         Get ROC curve data for each validation fold.
 
@@ -669,19 +682,19 @@ class NeuralSignature:
         Number of grouped folds for outer cross-validation.
     inner_scoring : str, default='matthews_corrcoef'
         Scoring metric for the inner hyperparameter search.
-    outer_scoring : dict or None, default=None
+    outer_scoring : dict | None, default=None
         Scoring metrics for outer CV and the test split, as
         ``{name: scorer}``. If None, uses BPt's binary defaults: Matthews
         correlation (``"mcc"``), ROC AUC (``"auc"``) and balanced accuracy
         (``"bacc"``).
     n_iter : int, default=10
         Number of hyperparameter candidates sampled by the random search.
-    c_range : tuple of float, default=(1e-5, 1e5)
-        Bounds of the log-uniform search distribution for ``C``.
-    l1_ratio_range : tuple of float, default=(0.01, 1.0)
-        Bounds of the uniform search distribution for ``l1_ratio``.
-    class_weights : tuple, default=(None, 'balanced')
-        Choices for ``class_weight``.
+    c_range : tuple, default=DEFAULT_C_RANGE
+        Bounds of the log-uniform search distribution for ``C``: ``(1e-5, 1e5)``.
+    l1_ratio_range : tuple, default=DEFAULT_L1_RATIO_RANGE
+        Bounds of the uniform search distribution for ``l1_ratio``: ``(0.01, 1.0)``.
+    class_weights : tuple, default=DEFAULT_CLASS_WEIGHTS
+        Choices for ``class_weight``: ``(None, "balanced")``.
     max_iter : int, default=100
         Maximum number of solver iterations.
     n_jobs : int, default=-1
@@ -760,7 +773,7 @@ class NeuralSignature:
     # Pipeline construction and fitting
     # ------------------------------------------------------------------ #
 
-    def build_pipeline(self, dataset) -> Pipeline:
+    def build_pipeline(self, dataset: NeuralSignatureDataset) -> Pipeline:
         """
         Build the unfitted preprocessing and classifier pipeline.
 
@@ -814,7 +827,7 @@ class NeuralSignature:
             ],
         )
 
-    def _search(self, dataset) -> RandomizedSearchCV:
+    def _search(self, dataset: NeuralSignatureDataset) -> RandomizedSearchCV:
         return RandomizedSearchCV(
             self.build_pipeline(dataset),
             make_param_distributions(
@@ -830,7 +843,13 @@ class NeuralSignature:
             random_state=self.random_state,
         )
 
-    def _fit_search(self, dataset, X: pd.DataFrame, y, groups) -> RandomizedSearchCV:
+    def _fit_search(
+        self,
+        dataset: NeuralSignatureDataset,
+        X: pd.DataFrame,
+        y: np.ndarray,
+        groups: np.ndarray,
+    ) -> RandomizedSearchCV:
         search = self._search(dataset)
         with warnings.catch_warnings():
             # BPt fits with mute_warnings=True; saga at max_iter=100 often
@@ -840,10 +859,10 @@ class NeuralSignature:
         return search
 
     @staticmethod
-    def _model_columns(dataset) -> list:
+    def _model_columns(dataset: NeuralSignatureDataset) -> list:
         return list(dataset.feature_cols) + list(dataset.covariate_cols)
 
-    def fit(self, dataset) -> None:
+    def fit(self, dataset: NeuralSignatureDataset) -> None:
         """
         Fit the signature model on the whole training split.
 
@@ -873,7 +892,7 @@ class NeuralSignature:
                 ],
             }
 
-    def cross_validate(self, dataset) -> dict:
+    def cross_validate(self, dataset: NeuralSignatureDataset) -> dict:
         """
         Run grouped nested cross-validation on the training split.
 
@@ -967,7 +986,7 @@ class NeuralSignature:
             feature and covariate columns (e.g. ``dataset.condition1``).
         condition0_data : pd.DataFrame
             Raw condition-0 data with the same rows and columns.
-        subject_ids : list or None, default=None
+        subject_ids : list | None, default=None
             Subject identifiers. If None, uses sequential indices.
 
         Returns
@@ -1015,7 +1034,9 @@ class NeuralSignature:
         self.signature_scores = results
         return results
 
-    def get_signature_scores(self, dataset, source: str = "refit") -> pd.DataFrame:
+    def get_signature_scores(
+        self, dataset: NeuralSignatureDataset, source: str = "refit",
+    ) -> pd.DataFrame:
         """
         Signature scores for every subject in the dataset.
 
@@ -1023,7 +1044,7 @@ class NeuralSignature:
         ----------
         dataset : NeuralSignatureDataset
             Dataset used for ``fit`` and/or ``cross_validate``.
-        source : {'refit', 'oof'}, default='refit'
+        source : str, default='refit'
             ``"refit"`` scores every subject with the training-split refit
             (in-sample for training subjects), the default in
             ``brain_signature``. ``"oof"`` scores each training subject with
@@ -1058,7 +1079,10 @@ class NeuralSignature:
         return scores.assign(split=dataset.split)
 
     def _oof_scores(
-        self, dataset, cond1: pd.DataFrame, cond0: pd.DataFrame,
+        self,
+        dataset: NeuralSignatureDataset,
+        cond1: pd.DataFrame,
+        cond0: pd.DataFrame,
     ) -> pd.DataFrame:
         """
         Out-of-fold signature scores, paired by subject.
@@ -1178,9 +1202,9 @@ class NeuralSignature:
 
         Parameters
         ----------
-        X : np.ndarray, shape (n_samples, n_features)
+        X : np.ndarray
             Feature matrix.
-        y_pred : np.ndarray, shape (n_samples,)
+        y_pred : np.ndarray
             Scalar model predictions (e.g. predicted probabilities).
         chunk_size : int, default=10000
             Number of features to process per chunk.
@@ -1203,7 +1227,9 @@ class NeuralSignature:
             result[i:end] = (X[:, i:end] - X_mean[i:end]).T @ y_centered
         return result / n
 
-    def compute_haufe_features(self, dataset, method: str = "refit") -> pd.Series:
+    def compute_haufe_features(
+        self, dataset: NeuralSignatureDataset, method: str = "refit",
+    ) -> pd.Series:
         """
         Compute the Haufe-transformed signature map.
 
@@ -1216,7 +1242,7 @@ class NeuralSignature:
         ----------
         dataset : NeuralSignatureDataset
             Dataset used for ``fit`` and/or ``cross_validate``.
-        method : {'refit', 'best_fold'}, default='refit'
+        method : str, default='refit'
             ``"refit"`` (the ``brain_signature`` default) uses the model from
             ``fit`` on all training rows. ``"best_fold"`` (its legacy method)
             uses the outer-CV model with the highest test ROC AUC, on that
@@ -1253,7 +1279,10 @@ class NeuralSignature:
         return pd.Series(weights, index=numeric)
 
     def get_coefficients(
-        self, dataset=None, *, exponentiate: bool = False,  # noqa: ARG002
+        self,
+        dataset: NeuralSignatureDataset | None = None,  # noqa: ARG002
+        *,
+        exponentiate: bool = False,
     ) -> pd.DataFrame:
         """
         Get classifier coefficients from each outer-CV fold.
@@ -1263,7 +1292,7 @@ class NeuralSignature:
 
         Parameters
         ----------
-        dataset : NeuralSignatureDataset or None, default=None
+        dataset : NeuralSignatureDataset | None, default=None
             Unused. Kept for API consistency.
         exponentiate : bool, default=False
             If True, exponentiate coefficients to get odds ratios.
@@ -1285,7 +1314,7 @@ class NeuralSignature:
     # Performance
     # ------------------------------------------------------------------ #
 
-    def get_model_scores(self, dataset) -> pd.DataFrame:
+    def get_model_scores(self, dataset: NeuralSignatureDataset) -> pd.DataFrame:
         """
         Score the training-split refit on the test split.
 
@@ -1315,13 +1344,15 @@ class NeuralSignature:
             ],
         )
 
-    def get_cv_model_scores(self, dataset=None) -> pd.DataFrame:  # noqa: ARG002
+    def get_cv_model_scores(
+        self, dataset: NeuralSignatureDataset | None = None,  # noqa: ARG002
+    ) -> pd.DataFrame:
         """
         Get fit statistics for each outer-CV fold.
 
         Parameters
         ----------
-        dataset : NeuralSignatureDataset or None, default=None
+        dataset : NeuralSignatureDataset | None, default=None
             Unused. Kept for API consistency.
 
         Returns
@@ -1342,13 +1373,15 @@ class NeuralSignature:
             )
         return pd.concat(frames, ignore_index=True)
 
-    def get_roc_curve(self, dataset=None) -> pd.DataFrame:  # noqa: ARG002
+    def get_roc_curve(
+        self, dataset: NeuralSignatureDataset | None = None,  # noqa: ARG002
+    ) -> pd.DataFrame:
         """
         Get the test-split ROC curve of the training-split refit.
 
         Parameters
         ----------
-        dataset : NeuralSignatureDataset or None, default=None
+        dataset : NeuralSignatureDataset | None, default=None
             Unused. Kept for API consistency.
 
         Returns
@@ -1364,7 +1397,7 @@ class NeuralSignature:
         )
         return pd.DataFrame({"fpr": fpr, "tpr": tpr, "threshold": thresholds})
 
-    def get_cv_roc_curves(self, dataset) -> pd.DataFrame:
+    def get_cv_roc_curves(self, dataset: NeuralSignatureDataset) -> pd.DataFrame:
         """
         Get ROC curves for each outer-CV fold's training and test rows.
 
@@ -1398,25 +1431,25 @@ class NeuralSignature:
     # Persistence
     # ------------------------------------------------------------------ #
 
-    def save(self, path) -> None:
+    def save(self, path: str | Path) -> None:
         """
         Save the fitted model to disk using joblib.
 
         Parameters
         ----------
-        path : str or Path
+        path : str | Path
             File path to save the model to (e.g. 'model.joblib').
         """
         dump(self, path)
 
     @classmethod
-    def load(cls, path) -> "NeuralSignature":
+    def load(cls, path: str | Path) -> NeuralSignature:
         """
         Load a saved model from disk.
 
         Parameters
         ----------
-        path : str or Path
+        path : str | Path
             File path of the saved model.
 
         Returns

@@ -7,7 +7,6 @@ from sklearn.exceptions import NotFittedError
 
 from brainsig.residualizer import LinearResidualizer
 
-
 @pytest.fixture
 def simple_df():
     """DataFrame with one covariate and two brain-like features."""

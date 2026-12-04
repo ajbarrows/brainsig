@@ -146,6 +146,8 @@ ignore = [
     "D401",  # 'First line should be in imperative mood' ignored
     "ANN001",  # Missing type annotation for {arg} in function" ignored
     "ANN201",  # 'Missing type annotation for {return}'.
+    "CPY001",  # 'Missing copyright notice' ignored: the LICENSE file covers the whole project.
+    "COM812",  # 'Missing trailing comma' ignored: conflicts with the ruff formatter.
 ]
 exclude = [
     "src/brainsig/_version.py",
@@ -163,22 +165,36 @@ exclude = [
     "S101",  # 'Use of assert detected' ignored because we are using pytest.
     "INP001",  # 'Insecure input' ignored because we are testing.
     "ANN201",  # 'Missing type annotation for {return}' ignored because all tests return `None`.
+    "D101",  # 'Missing docstring in public class': test class names describe them.
+    "D102",  # 'Missing docstring in public method': test names describe them.
+    "D103",  # 'Missing docstring in public function': test names describe them.
+    "PLR2004",  # 'Magic value used in comparison': expected values in asserts.
+    "SLF001",  # 'Private member accessed': tests exercise private helpers directly.
+    "N806",  # Variable names like X follow scikit-learn conventions.
+    "NPY002",  # Legacy np.random calls build fixed synthetic test data.
 ]
 "src/brainsig/dataset.py" = [
     "PLR0913",  # Too many arguments - acceptable for data processing __init__
+    "PLR0917",  # Too many positional arguments - acceptable for data processing __init__
     "N806",  # Variable names like X, X_processed follow scikit-learn conventions
 ]
 "src/brainsig/neural_dataset.py" = [
     "PLR0913",  # Too many arguments - acceptable for dataset __init__
+    "PLR0917",  # Too many positional arguments - acceptable for dataset __init__
     "N803",  # Argument names like X follow scikit-learn conventions
     "N806",  # Variable names like X follow scikit-learn conventions
 ]
 "src/brainsig/model.py" = [
     "N806",  # Variable names like X, X_processed follow scikit-learn conventions
     "PLR0913",  # Too many arguments - acceptable for model configuration
+    "PLR0917",  # Too many positional arguments - acceptable for model configuration
+    "N803",  # Argument names like X follow scikit-learn conventions
     "C901",  # Complexity - get_cv_model_scores handles multiple scoring scenarios
     "PLR0912",  # Too many branches - get_cv_model_scores handles multiple cases
     "PLR2004",  # Magic value 2 for binary vs multiclass is clear in context
+]
+"src/brainsig/cv.py" = [
+    "N803",  # Argument names like X follow scikit-learn conventions
 ]
 "src/brainsig/residualizer.py" = [
     "N803",  # Argument names like X follow scikit-learn conventions
@@ -192,8 +208,13 @@ lines-after-imports = 1
 
 [tool.pydoclint]
 style = "numpy"
-arg-type-hints-in-signature = false
+arg-type-hints-in-signature = true   # signatures carry type hints
 arg-type-hints-in-docstring = true
+# numpydoc "type, default=value": types must match the signature exactly.
+check-arg-defaults = true
+# Fitted attributes are set in __init__/fit and documented in the class
+# docstring (the scikit-learn convention), not declared as class variables.
+check-class-attributes = false
 check-return-types = false
 check-yield-types = false
 exclude = "_version.py"
@@ -213,10 +234,14 @@ installer = "uv"
 # This table installs the tools you need to test and build your package
 [tool.hatch.envs.build]
 description = """Test the installation the package."""
-features = [
-    "build",
-]
 detached = true
+# `hatch build` runs inside this environment, so hatch must treat it as a
+# builder environment (hatch >= 1.10). Builder environments do not install
+# the project's optional features, so twine is listed directly.
+builder = true
+dependencies = [
+    "twine",
+]
 
 # This table installs created the command hatch run install:check which will build and check your package.
 [tool.hatch.envs.build.scripts]

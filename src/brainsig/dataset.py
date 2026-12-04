@@ -29,12 +29,12 @@ class Dataset:
     ----------
     df : pd.DataFrame
         Input DataFrame containing features and target variables.
-    target : str or list of str
+    target : str | list[str]
         Name(s) of the target variable column(s).
     missing_threshold : float, default=0.5
         Threshold for dropping columns with missing data. Columns with a fraction
         of missing values greater than this threshold will be dropped.
-    preprocessor : sklearn.compose.ColumnTransformer or None, default=None
+    preprocessor : ColumnTransformer | None, default=None
         Custom preprocessor for features. If None, a default preprocessor is created
         that robust-scales numeric features (5th-95th percentile range, as BPt's
         ``"robust"`` scaler in ``brain_signature``) and one-hot encodes
@@ -42,7 +42,7 @@ class Dataset:
     test_size : float, default=0.2
         Proportion of the dataset to include in the test split. If 0, no train/test
         split is performed and all data is stored in `X` and `y` attributes.
-    random_state : int or None, default=None
+    random_state : int | None, default=None
         Random seed for reproducibility of train/test split.
     verbose : bool, default=True
         If True, print information about dropped columns and rows.
@@ -206,13 +206,13 @@ class Dataset:
         ----------
         df : pd.DataFrame
             Cleaned DataFrame to process.
-        target : str or list of str
+        target : str | list[str]
             Name(s) of target column(s).
-        preprocessor : ColumnTransformer or None
+        preprocessor : ColumnTransformer | None
             Custom preprocessor. If None, creates default preprocessor.
         test_size : float
             Proportion of data to use for testing.
-        random_state : int or None
+        random_state : int | None
             Random seed for train/test split.
 
         Returns

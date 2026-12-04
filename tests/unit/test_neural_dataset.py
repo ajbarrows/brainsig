@@ -6,7 +6,6 @@ import pytest
 
 from brainsig.neural_dataset import NeuralSignatureDataset
 
-
 @pytest.fixture
 def paired_dfs():
     """Create paired condition DataFrames with subject IDs."""
@@ -57,9 +56,9 @@ class TestNeuralSignatureDatasetShapes:
             cond1, cond0, subject_id_col="subject_id",
             test_size=0.2, random_state=42, verbose=False,
         )
-        n_train = int(len(dataset.subject_ids) * 0.8)
-        # Allow for rounding
-        assert dataset.X_train.shape[0] == 2 * (len(dataset.subject_ids) - dataset.X_test.shape[0] // 2)
+        # 50 subjects, 20% held out: 40 train and 10 test, two rows each
+        assert dataset.X_train.shape[0] == 2 * 40
+        assert dataset.X_test.shape[0] == 2 * 10
 
     def test_x_train_is_double_subjects(self, paired_dfs):
         cond1, cond0 = paired_dfs
