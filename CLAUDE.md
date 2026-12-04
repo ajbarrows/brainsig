@@ -44,26 +44,38 @@ hatch run audit:check   # dependency security audit with pip-audit
 
 ## Architecture
 
-The package has three modules in `src/brainsig/`, used in sequence:
+`brainsig` reproduces the neural signature pipeline of the `brain_signature` project (the reference implementation, built on BPt) in plain scikit-learn. `COMPARISON.md` maps each step between the two; keep it current when methods change.
 
-### 1. `dataset.py` — `Dataset`
-Generic tabular data preprocessor. Drops columns exceeding a missing-data threshold, scales numeric features, one-hot encodes categoricals, and splits into train/test sets. Builds a scikit-learn `ColumnTransformer` pipeline internally; exposes `X_train`, `X_test`, `y_train`, `y_test` as arrays.
+Modules in `src/brainsig/`:
 
-### 2. `neural_dataset.py` — `NeuralSignatureDataset`
-Wraps two DataFrames (condition 1 = positive class, condition 0 = negative class) for paired-condition fMRI analysis. Delegates preprocessing to `Dataset` but enforces subject-level train/test splits to prevent data leakage — subjects in the test set are held out from both conditions together.
+### `neural_dataset.py`: `NeuralSignatureDataset`
+Wraps two DataFrames (condition 1 = positive class, condition 0 = negative class), one row per subject. Drops missing data, then splits subjects into train/test by **group** (`group_col`, e.g. family; default each subject) with `GroupShuffleSplit`. Holds the data **raw**: no scaling or residualization happens here. Exposes `X_train`/`X_test` (DataFrames: condition-1 rows then condition-0 rows, feature + covariate columns), `y_*`, `subjects_*`, `groups_*`, `condition1`/`condition0` (all subjects), `split`, `feature_cols`, `covariate_cols`.
 
-### 3. `model.py` — `ElasticNetClassifier` + `NeuralSignature`
-- **`ElasticNetClassifier`**: Multi-target wrapper around scikit-learn `LogisticRegressionCV` with elastic net penalty. Supports nested cross-validation (inner CV for Cs/l1_ratios hyperparameter search, outer CV for evaluation).
-- **`NeuralSignature`**: Subclasses `ElasticNetClassifier` for the binary fMRI use case. Computes signature scores as `P(condition=1 | fMRI_condition1) - P(condition=1 | fMRI_condition0)`. Adds `get_roc_curve()`, save/load via `joblib`, and defaults `scoring='roc_auc'`.
+### `model.py`: `NeuralSignature` (+ generic `ElasticNetClassifier`)
+- **`NeuralSignature`** builds one pipeline per training set: `RobustScaler(quantile_range=(5, 95))` → `LinearResidualizer` (if covariates) → elastic net `LogisticRegression(saga, max_iter=100)`, tuned by `RandomizedSearchCV` (10 candidates, `C ~ LogUniform(1e-5, 1e5)`, `l1_ratio ~ U(0.01, 1)`, `class_weight ∈ {None, "balanced"}`, MCC, 3 grouped inner folds). `cross_validate()` runs 5 grouped outer folds; `fit()` refits on the whole training split. Signature score = `P(c1 | c1 data) - P(c1 | c0 data)`; `get_signature_scores(source="refit"|"oof")`. `compute_haufe_features()` = covariance of **raw** training features with the refit's P(condition 1) (look up the class-1 column via `classes_`; never `[:, 0]`).
+- **`ElasticNetClassifier`**: multi-target classifier for preprocessed `Dataset` arrays, same search space, stratified folds.
+
+### `residualizer.py`: `LinearResidualizer`
+Port of BPt's `LinearResidualizer`: dummy codes categorical covariates (`drop="first"`), de-means covariates, returns `X - prediction + intercept`, drops covariate columns.
+
+### `cv.py`
+`GroupedKFold` (shuffled `KFold` over unique groups, as BPt) and `group_train_test_split`.
+
+### `dataset.py`: `Dataset`
+Generic tabular preprocessor (robust scaling, one-hot encoding, row-level split) for `ElasticNetClassifier`. Not used by `NeuralSignature`.
 
 ### Typical workflow
 
 ```python
-ds = NeuralSignatureDataset(df_condition1, df_condition0, target_col="subject_id")
+ds = NeuralSignatureDataset(
+    df_condition1, df_condition0, subject_id_col="subject_id",
+    covariate_cols=["age", "sex", "site"], group_col="family_id",
+)
 sig = NeuralSignature()
-sig.fit(ds)
-scores = sig.compute_signature_scores(ds)
-cv_results = sig.cross_validate(ds)
+sig.cross_validate(ds)        # grouped nested CV performance
+sig.fit(ds)                   # refit on the training split
+weights = sig.compute_haufe_features(ds)
+scores = sig.get_signature_scores(ds)  # every subject, with train/test split
 ```
 
 ## Code Style

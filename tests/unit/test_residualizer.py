@@ -160,3 +160,68 @@ class TestLinearResidualizerValidation:
         df_no_age = simple_df.drop(columns=["age"])
         with pytest.raises(ValueError, match="covariate_cols not found"):
             resid.transform(df_no_age)
+
+
+class TestMatchesBPt:
+    """Behaviour of BPt's LinearResidualizer(demean=True, dummy_code=True)."""
+
+    @pytest.fixture
+    def site_df(self):
+        rng = np.random.default_rng(3)
+        n = 120
+        site = pd.Categorical(rng.choice(["A", "B", "C"], n))
+        age = rng.normal(10, 2, n)
+        effect = pd.Series(site).map({"A": 0.0, "B": 3.0, "C": -3.0}).to_numpy()
+        return pd.DataFrame({
+            "site": site,
+            "age": age,
+            "f1": 5.0 + effect.astype(float) + 0.5 * age + rng.normal(size=n),
+            "f2": rng.normal(size=n),
+        })
+
+    def test_categorical_covariate_dummy_coded(self, site_df):
+        resid = LinearResidualizer(covariate_cols=["site", "age"]).fit(site_df)
+        assert resid.categorical_covariates_ == ["site"]
+        assert resid.numeric_covariates_ == ["age"]
+        # drop="first": 3 sites -> 2 dummies, plus age
+        assert resid.reg_.coef_.shape == (2, 3)
+
+    def test_string_covariate_dummy_coded(self, site_df):
+        df = site_df.assign(site=site_df["site"].astype(str))
+        resid = LinearResidualizer(covariate_cols=["site"]).fit(df)
+        assert resid.categorical_covariates_ == ["site"]
+
+    def test_removes_site_effect(self, site_df):
+        out = LinearResidualizer(covariate_cols=["site", "age"]).fit_transform(site_df)
+        site_means = out["f1"].groupby(site_df["site"], observed=True).mean()
+        assert site_means.max() - site_means.min() < 1e-8
+
+    def test_feature_mean_preserved(self, site_df):
+        # BPt adds the intercept back, so with de-meaned covariates each
+        # feature keeps its training mean.
+        out = LinearResidualizer(covariate_cols=["site", "age"]).fit_transform(site_df)
+        np.testing.assert_allclose(out.mean(), site_df[["f1", "f2"]].mean())
+
+    def test_matches_manual_bpt_formula(self, site_df):
+        dummies = pd.get_dummies(site_df["site"], drop_first=True, dtype=float)
+        C = np.column_stack([site_df["age"], dummies])
+        C = C - C.mean(axis=0)
+        F = site_df[["f1", "f2"]].to_numpy()
+        design = np.column_stack([np.ones(len(C)), C])
+        beta, *_ = np.linalg.lstsq(design, F, rcond=None)
+        expected = F - design @ beta + beta[0]
+        out = LinearResidualizer(covariate_cols=["site", "age"]).fit_transform(site_df)
+        np.testing.assert_allclose(out.to_numpy(), expected, atol=1e-10)
+
+    def test_unknown_category_ignored(self, site_df):
+        resid = LinearResidualizer(covariate_cols=["site", "age"]).fit(site_df)
+        new = site_df.head(3).assign(
+            site=pd.Categorical(["D", "D", "D"]),
+        )
+        with pytest.warns(UserWarning, match="unknown categories"):
+            out = resid.transform(new)
+        assert out.notna().all().all()
+
+    def test_feature_names_out(self, site_df):
+        resid = LinearResidualizer(covariate_cols=["site", "age"]).fit(site_df)
+        assert list(resid.get_feature_names_out()) == ["f1", "f2"]

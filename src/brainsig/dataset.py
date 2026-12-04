@@ -36,7 +36,9 @@ class Dataset:
         of missing values greater than this threshold will be dropped.
     preprocessor : sklearn.compose.ColumnTransformer or None, default=None
         Custom preprocessor for features. If None, a default preprocessor is created
-        that standardizes numeric features and one-hot encodes categorical features.
+        that robust-scales numeric features (5th-95th percentile range, as BPt's
+        ``"robust"`` scaler in ``brain_signature``) and one-hot encodes
+        categorical features.
     test_size : float, default=0.2
         Proportion of the dataset to include in the test split. If 0, no train/test
         split is performed and all data is stored in `X` and `y` attributes.
@@ -251,7 +253,7 @@ class Dataset:
 
             preprocessor = ColumnTransformer(
                 [
-                    ("num", RobustScaler(), numeric_features),
+                    ("num", RobustScaler(quantile_range=(5.0, 95.0)), numeric_features),
                     (
                         "cat",
                         OneHotEncoder(

@@ -29,6 +29,7 @@ Core classes are importable directly from the package root:
     from brainsig import NeuralSignature, NeuralSignatureDataset, LinearResidualizer
 """
 
+from brainsig.cv import GroupedKFold
 from brainsig.dataset import Dataset
 from brainsig.model import ElasticNetClassifier, NeuralSignature
 from brainsig.neural_dataset import NeuralSignatureDataset
@@ -37,6 +38,7 @@ from brainsig.residualizer import LinearResidualizer
 __all__ = [
     "Dataset",
     "ElasticNetClassifier",
+    "GroupedKFold",
     "LinearResidualizer",
     "NeuralSignature",
     "NeuralSignatureDataset",

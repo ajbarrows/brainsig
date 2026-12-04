@@ -1,343 +1,138 @@
-# `brainsig` vs `brain_signature` — Pipeline Comparison
+# `brainsig` vs `brain_signature`: Pipeline Comparison
 
-This document compares the neural signature pipeline implemented in `brain_signature`
-(the full ABCD-specific analysis project) with the `brainsig` standalone package,
-and describes what changes are required **to `brainsig`** so that it reproduces
-`brain_signature` results within stochastic error.
+`brain_signature` (`ABCD/brain_signature`) is the ABCD analysis project that
+`brainsig` was extracted from, and it is the reference implementation.
+`brainsig` reproduces its neural signature pipeline in plain scikit-learn
+(no BPt). This document records how each step corresponds, and what
+`brainsig` still does not implement.
 
-**All changes described here are to be made in `brainsig`
-(`/gpfs1/home/a/j/ajbarrow/phd/projects/ABCD/brainsig`).**
-`brain_signature` (`/users/a/j/ajbarrow/ABCD/brain_signature`) is the reference
-implementation and is not modified.
+Since version 0.4.0, `brainsig` matches the `brain_signature` methods
+described below. Results agree up to the random search: BPt samples
+hyperparameter candidates with Nevergrad, `brainsig` with scikit-learn's
+`RandomizedSearchCV`. The search space and number of candidates are the same,
+but the sampled values differ.
 
 ---
 
-## 1. Package Overview
+## 1. Pipeline, step by step
 
-| | `brain_signature` (reference) | `brainsig` (target) |
+| Step | `brain_signature` (BPt) | `brainsig` |
 |---|---|---|
-| **Path** | `ABCD/brain_signature/brain_signature/` | `ABCD/brainsig/src/brainsig/` |
-| **Purpose** | Full ABCD analysis pipeline | Generalizable, distributable package |
-| **ML framework** | BPt (Brain Prediction Toolbox) | Pure scikit-learn |
-| **Dependencies** | BPt, pyrelimri, statsmodels, abcd_tools, rpy2 | numpy, pandas, scikit-learn only |
-| **Entry points** | `slurm/fit_neuralsig.py` | `NeuralSignature`, `NeuralSignatureDataset` classes |
+| Test split | `set_test_split(0.2, CVStrategy(groups=family))` → `GroupShuffleSplit` | `NeuralSignatureDataset(group_col=..., test_size=0.2)` → `GroupShuffleSplit` |
+| Groups | Family ID; participants without one are their own family | `group_col`; missing → own group (`solo_<id>`); default: each subject |
+| Outer CV | `bp.CV(splits=5, cv_strategy=groups)`: shuffled `KFold` over unique groups | `GroupedKFold(5)`: the same algorithm |
+| Inner CV (search) | `bp.CV(splits=3, cv_strategy=groups)` | `GroupedKFold(3)` |
+| Scaling | `bp.Scaler("robust", scope="float")` → `RobustScaler(quantile_range=(5, 95))` | `RobustScaler(quantile_range=(5, 95))` on numeric features |
+| Categorical features | `OneHotEncoder(drop="if_binary")` | `OneHotEncoder(drop="if_binary")` |
+| Residualization | BPt `LinearResidualizer(demean=True, dummy_code=True, fit_intercept=True)`, after scaling | `brainsig.LinearResidualizer`, after scaling: same model and output |
+| Where preprocessing is fit | Inside the pipeline, on each training fold | Inside the pipeline, on each training fold |
+| Classifier | `bp.Model("elastic", params=1)` → `LogisticRegression(solver="saga", max_iter=100)` | Same |
+| Search space | `C ~ Log(1e-5, 1e5)`, `l1_ratio ~ Uniform(0.01, 1)`, `class_weight ∈ {None, "balanced"}` | Same distributions |
+| Search | `ParamSearch()`: `RandomSearch`, `n_iter=10`, scorer `matthews` | `RandomizedSearchCV(n_iter=10, scoring="matthews_corrcoef")` |
+| Outer metrics | `matthews`, `roc_auc`, `balanced_accuracy` | `mcc`, `auc`, `bacc` (same scorers) |
+| Warnings | `mute_warnings=True` | `ConvergenceWarning` suppressed during fitting |
+
+### Residualization detail
+
+Both residualizers:
+
+1. Dummy code categorical covariates with `OneHotEncoder(drop="first",
+   handle_unknown="ignore")`. BPt treats `category` dtype as categorical;
+   `brainsig` also treats string and object columns as categorical. **Integer
+   site or scanner codes are treated as numbers by both**, so cast them to
+   `category` first.
+2. De-mean the covariates using the training-fold means.
+3. Fit `LinearRegression(fit_intercept=True)` of all features on the covariates.
+4. Return `X - prediction + intercept`, so each feature keeps its training mean.
 
 ---
 
-## 2. ML Model
+## 2. Signature map (Haufe transform)
 
-Both projects use **ElasticNet logistic regression** for binary classification between
-two task conditions. The implementations differ in how hyperparameter tuning and CV are
-structured.
-
-### `brain_signature` (reference)
-
-```python
-# BPt pipeline
-enet = bp.Model("elastic", params=1)  # BPt's built-in ElasticNet param grid
-param_search = bp.ParamSearch()       # Default: randomized search
-pipe = bp.Pipeline([scaler, ohe_tr, resid_tr, enet], param_search=param_search)
-cv = bp.CV(splits=5, n_repeats=1)
-results = bp.evaluate(pipeline=pipe, dataset=dataset, cv=cv, ...)
-```
-
-- 5-fold CV with 1 repeat
-- `get_best_model()` selects the fold with highest validation ROC-AUC
-- That single fold's model is used for everything downstream (Haufe, predictions)
-
-### `brainsig` (current)
-
-```python
-# Nested CV via scikit-learn
-LogisticRegressionCV(
-    cv=StratifiedKFold(n_splits=5),  # inner CV: hyperparameter tuning
-    penalty="elasticnet",
-    solver="saga",
-    Cs=[0.001, 0.01, 0.1, 1, 10],
-    l1_ratios=[0.1, 0.5, 0.7, 0.9, 0.95, 0.99, 1.0],
-)
-# Outer CV: StratifiedKFold(n_splits=5) for performance evaluation
-```
-
-- True nested CV: inner loop tunes hyperparameters, outer loop evaluates performance
-- Final model is fit on all training data (not a single fold's model)
-- **Methodologically more rigorous** — best-fold selection inflates apparent performance
-
-**Decision:** `brainsig` retains its nested CV approach for performance evaluation
-(more rigorous). However, Haufe feature maps require a concrete fitted estimator
-with a specific set of predictions. `brainsig` will expose `get_best_cv_model(metric)`
-to select the best outer-fold estimator (by ROC-AUC), and `compute_haufe_features()`
-will use that estimator's training fold to compute `y_pred`. This mirrors
-`brain_signature`'s approach for the Haufe step only — see Section 4.
-
-**Impact:** Small for large ABCD samples (N > 3,000 per timepoint) for performance
-metrics. Haufe maps may differ slightly due to the CV strategy difference; correlation
-is expected to be > 0.95.
-
----
-
-## 3. Preprocessing Changes to `brainsig`
-
-This is the largest source of divergence.
-
-### 3a. Feature Scaling
-
-| | `brain_signature` (reference) | `brainsig` (current → target) |
+| | `brain_signature` | `brainsig` |
 |---|---|---|
-| Scaler | `RobustScaler` (robust to outliers) | `StandardScaler` → **`RobustScaler`** |
-| Scope | Float/numeric brain features only | All numeric features |
+| Model | Refit of the tuned pipeline on the whole training split (`signature_method="refit"`) | `NeuralSignature.fit()` → `model_` |
+| X | Raw training-split features (`get_Xy(subjects="train")`), before scaling and residualization | `dataset.X_train[feature_cols]`, raw |
+| Prediction | `predict_proba(X)[:, class index of 1]` = P(condition 1) | Same, via `classes_` |
+| Formula | `cov(X, y_pred)` per feature (`haufe_transform`) | `NeuralSignature._haufe_transform` (identical) |
+| Legacy | `signature_method="best_fold"` | `compute_haufe_features(ds, method="best_fold")` |
 
-`RobustScaler` scales using the median and IQR rather than mean and variance. With
-neuroimaging data containing outlier subjects, this produces meaningfully different
-model weights.
+Positive weights mean a feature is higher in condition 1 than in condition 0.
 
-**Fix in `brainsig`:** Replace `StandardScaler()` with `RobustScaler()` in
-`NeuralSignatureDataset._build_default_preprocessor()` and
-`Dataset._build_default_preprocessor()`.
+**Sign fix.** Both projects once used `predict_proba(X)[:, 0]`
+(P(condition 0)), which reversed the sign of every weight relative to the
+signature scores. `brain_signature` fixed this in commit `2ef14d2`; `brainsig`
+fixed it in 0.4.0. Maps produced by earlier `brainsig` versions have every
+sign reversed.
 
----
-
-### 3b. Covariate Residualization — **Largest Gap**
-
-`brain_signature` uses BPt's `LinearResidualizer` to remove covariate effects
-(age, sex, site, scanner, motion) from brain features *before* model fitting:
-
-```python
-# brain_signature/model.py lines 296–298
-resid = LinearResidualizer(to_resid_df=ds["covariates"], fit_intercept=True)
-resid_tr = bp.Scaler(resid, scope=list(scopes.keys()))
-```
-
-The effect: the ElasticNet model sees only the covariate-residualized brain
-activations. Covariates are never model predictors — they are projected out.
-
-**`brainsig` has no residualization at all.** Without this step, models fitted with
-`brainsig` will partially learn covariate effects rather than pure condition-related
-activations, producing different (and less clean) neural signature maps.
-
-**Fix in `brainsig`:** Add `src/brainsig/residualizer.py` with a pure-sklearn
-`LinearResidualizer`. Apply it at the **`NeuralSignatureDataset` level** on the raw
-DataFrame, before any sklearn pipeline. Drop covariate columns from the output so the
-downstream `ColumnTransformer` never sees them.
-
-```python
-# src/brainsig/residualizer.py
-class LinearResidualizer(BaseEstimator, TransformerMixin):
-    """Fit OLS on covariates; residualize features by subtracting predictions."""
-    def __init__(self, covariate_cols: list[str]):
-        self.covariate_cols = covariate_cols
-
-    def fit(self, X: pd.DataFrame, y=None):
-        C = X[self.covariate_cols].to_numpy()
-        F = X.drop(columns=self.covariate_cols).to_numpy()
-        self.reg_ = LinearRegression(fit_intercept=True).fit(C, F)
-        self.feature_cols_ = [c for c in X.columns if c not in self.covariate_cols]
-        return self
-
-    def transform(self, X: pd.DataFrame) -> pd.DataFrame:
-        C = X[self.covariate_cols].to_numpy()
-        F = X.drop(columns=self.covariate_cols).to_numpy()
-        residuals = F - self.reg_.predict(C)
-        return pd.DataFrame(residuals, index=X.index, columns=self.feature_cols_)
-```
-
-`transform()` returns a DataFrame with covariate columns removed, so the
-`ColumnTransformer` in `NeuralSignatureDataset._build_default_preprocessor()`
-only ever sees brain feature columns — no restructuring of the existing pipeline
-is needed.
-
-Add `covariate_cols: list[str] | None = None` to `NeuralSignatureDataset.__init__()`.
-When provided, fit a `LinearResidualizer` on the training split and apply it to both
-splits before passing data to the `ColumnTransformer`.
+`brainsig` computes the map over numeric features only. `brain_signature`'s
+features are all numeric.
 
 ---
 
-### 3c. OneHotEncoder Drop Strategy
+## 3. Signature scores
 
-| | `brain_signature` (reference) | `brainsig` (current → target) |
+Both define the score as
+
+`P(condition 1 | condition-1 data) - P(condition 1 | condition-0 data)`.
+
+| Source | `brain_signature` | `brainsig` |
 |---|---|---|
-| `drop` parameter | `"if_binary"` | `"first"` → **`"if_binary"`** |
+| Refit (default) | `score_source="refit"`: every participant scored by the training-split refit (in-sample for training participants) | `get_signature_scores(ds, source="refit")` |
+| Out-of-fold | `score_source="oof"`: each training participant scored by the fold model that held them out; test participants by the mean of the fold models' probabilities | `get_signature_scores(ds, source="oof")` |
+| Split label | `split` column (`train`/`test`) | `split` column |
 
-`drop="if_binary"` drops one column only when a feature has **exactly 2** categories.
-For features with more than 2 categories (e.g., site), it retains all `k` dummy
-columns. `drop="first"` always drops one column regardless of cardinality, producing
-`k-1` dummies.
+Because the outer folds are grouped, both of a subject's condition rows are
+held out by the same fold, so out-of-fold scores are correctly paired.
 
-The practical difference is small when elastic net regularization handles any
-resulting collinearity, but matching `brain_signature`'s convention is required for
-reproducibility.
-
-**Fix in `brainsig`:** Change `drop="first"` → `drop="if_binary"` in both
-`Dataset._build_default_preprocessor()` and
-`NeuralSignatureDataset._build_default_preprocessor()`.
+The out-of-fold and refit scores can differ in scale. Folds that select strong
+regularization (small `C`) produce probabilities near 0.5. Because the
+Matthews correlation used to select hyperparameters ignores calibration,
+this is common.
 
 ---
 
-## 4. Haufe Transformation — **Not Implemented in `brainsig`**
+## 4. Not implemented in `brainsig`
 
-`brain_signature` applies the Haufe transformation to convert ElasticNet coefficients
-into interpretable activation maps that account for feature correlations:
+### ICC (intraclass correlation)
 
-```python
-# brain_signature/model.py lines 511–534
-def haufe_transform(X, y_pred, chunk_size=10000):
-    n = len(X)
-    X_mean = X.mean(axis=0)
-    y_centered = y_pred - y_pred.mean()
-    if chunk_size >= n:
-        return ((X - X_mean).T @ y_centered) / n
-    else:
-        result = np.zeros(X.shape[1])
-        for i in range(0, X.shape[1], chunk_size):
-            end = min(i + chunk_size, X.shape[1])
-            result[i:end] = (X[:, i:end] - X_mean[i:end]).T @ y_centered
-        return result / n
+`brain_signature` measures the reliability of signature scores between runs
+and across timepoints with `pyrelimri.icc.sumsq_icc`. It fits separate run1
+and run2 refits to score the runs for the run-to-run ICCs.
 
-# Uses class-0 probability to match abcd_tools sign convention
-y_pred = best_model.predict_proba(X)[:, 0]
-haufe_features = haufe_transform(np.asarray(X), y_pred)
-```
+A port would add `src/brainsig/reliability.py` with `compute_run_icc()` and
+`compute_timepoint_icc()`, with `pyrelimri` as an optional `reliability`
+extra.
 
-**Sign convention:** `[:, 0]` (probability of condition 0) is used as the Haufe
-target, which inverts the sign relative to standard coefficients. This matches
-the original `abcd_tools` implementation. Signature scores (predictions) separately
-use `[:, 1]`, so there is an intentional sign flip between Haufe maps and scores.
+### Run scopes
 
-**Which X and model to use:** `brain_signature` uses the best-fold estimator and
-that fold's training data. In `brainsig`, `compute_haufe_features()` must:
-1. Call `get_best_cv_model(metric="roc_auc")` to retrieve the best outer-fold
-   estimator from the cross-validation results.
-2. Use that estimator's training fold indices to recover the corresponding `X_train`
-   and `y_train` slices.
-3. Call `estimator.predict_proba(X_train)[:, 0]` to obtain `y_pred`.
-4. Pass `X_train` (preprocessed, as a numpy array) and `y_pred` to `_haufe_transform()`.
+`brain_signature` fits models on run-specific feature sets
+(`_all_`, `_run1_`, `_run2_` column scopes). `brainsig` fits whatever feature
+columns it is given, so a run-specific model is a separate
+`NeuralSignatureDataset` built from that run's columns.
 
-The chunked implementation is required: ABCD brain feature matrices are high-dimensional
-(~400 ROIs × N subjects) and the chunk-wise covariance avoids large intermediate arrays.
+### Pooled timepoints
 
-**Fix in `brainsig`:** Add the following to `NeuralSignature` in `model.py`:
-- `get_best_cv_model(metric: str = "roc_auc") -> estimator` — selects best outer-fold
-  estimator from `cv_results_`; depends on `cross_validate()` having been called first.
-- `_haufe_transform(X, y_pred, chunk_size=10000) -> np.ndarray` — static method,
-  exact port of the above.
-- `compute_haufe_features(dataset: NeuralSignatureDataset) -> pd.Series` — orchestrates
-  steps 1–4 above; returns a Series indexed by feature name.
-
-These three methods must be implemented together as a unit (Priority 2a).
+`brain_signature` can pool timepoints into one model (`pool_timepoints=True`),
+with a participant's visits grouped together. In `brainsig`, pass each visit
+as a row with the participant (or family) as `group_col` and a unique
+`subject_id_col` per visit.
 
 ---
 
-## 5. Neural Signature Score Computation
+## 5. Verification against real data
 
-Both projects compute the signature score as the difference in predicted probabilities
-between the two conditions for each subject. The sign convention is aligned:
+To check agreement on ABCD data, reproduce one contrast (e.g. N-Back `2b-0b`
+at baseline):
 
-| | Formula |
-|---|---|
-| `brain_signature` | `P(cond1=1 \| brain_cond1) - P(cond1=1 \| brain_cond0)` using `[:, 1]` |
-| `brainsig` | `P(y=1 \| condition1_data) - P(y=1 \| condition0_data)` using `[:, 1]` |
+1. Load the same processed parquet files used by `brain_signature`.
+2. Build `NeuralSignatureDataset` with the same covariates `brain_signature`
+   residualizes (age, sex, site and scanner as `category`, task motion),
+   `group_col` set to the family ID, `test_size=0.2`.
+3. `cross_validate()` and `fit()`, then `compute_haufe_features()` and
+   `get_signature_scores()`.
+4. Compare with the signature exported by `brain_signature`.
 
-**No change needed** — this is already consistent.
-
----
-
-## 6. ICC (Intraclass Correlation) — **Not Implemented in `brainsig`**
-
-`brain_signature` quantifies test-retest reliability of neural signatures across runs
-and timepoints using `pyrelimri`:
-
-```python
-from pyrelimri.icc import sumsq_icc
-
-icc, lower, upper, *_ = sumsq_icc(
-    ns_df, sub_var='src_subject_id', sess_var='session', value_var='value'
-)
-```
-
-**Two modes:**
-- **Run mode:** ICC between run1 and run2 within the same timepoint
-- **Timepoint mode:** ICC across longitudinal waves
-
-**Dependency on Section 7 (Run Scopes):** `compute_run_icc()` requires run-level
-predictions, which means `NeuralSignatureDataset` must expose run masks (see Section 7).
-Implement run scope support (Section 7) before implementing `reliability.py`.
-
-**Fix in `brainsig`:** Add `src/brainsig/reliability.py` with `compute_run_icc()` and
-`compute_timepoint_icc()`. Add `pyrelimri>=2.2.3` as optional dependency in
-`pyproject.toml` under a `[reliability]` extra.
-
----
-
-## 7. Run Scopes
-
-`brain_signature` explicitly scopes brain features by run (run1 / run2 / both) to
-support test-retest reliability analysis:
-
-```python
-scope_keys = {"both": "_all_", "run1": "_run1_", "run2": "_run2_"}
-```
-
-`brainsig` has no concept of run scopes — all features are treated uniformly.
-
-This is not needed for the core neural signature results (which use the `"both"` scope),
-but is a prerequisite for `compute_run_icc()` in Section 6.
-
-**Fix in `brainsig`:** Add `run_col: str | None = None` to `NeuralSignatureDataset`
-to mark which observations belong to which run. When provided, expose `run1_mask`
-and `run2_mask` boolean index arrays on the dataset object so `reliability.py`
-can partition predictions by run.
-
----
-
-## 8. Summary of Required Changes to `brainsig`
-
-### Priority 1 — Critical (affects model outputs)
-
-| File | Change |
-|------|--------|
-| `src/brainsig/residualizer.py` | **New:** `LinearResidualizer` sklearn transformer |
-| `src/brainsig/neural_dataset.py` | `StandardScaler` → `RobustScaler`; `drop="if_binary"`; add `covariate_cols` param; apply `LinearResidualizer` on DataFrame before `ColumnTransformer` |
-| `src/brainsig/dataset.py` | `StandardScaler` → `RobustScaler`; `drop="if_binary"` |
-
-### Priority 2a — Required for Haufe (implement as a unit)
-
-| File | Change |
-|------|--------|
-| `src/brainsig/model.py` | Add `get_best_cv_model(metric)` to retrieve best outer-fold estimator from `cv_results_` |
-| `src/brainsig/model.py` | Add `_haufe_transform(X, y_pred, chunk_size)` static method |
-| `src/brainsig/model.py` | Add `compute_haufe_features(dataset)` to orchestrate best-fold selection → Haufe computation |
-
-### Priority 3 — Reliability analysis (implement in order: 7 then 6)
-
-| File | Change |
-|------|--------|
-| `src/brainsig/neural_dataset.py` | Add `run_col` param; expose `run1_mask` / `run2_mask` |
-| `src/brainsig/reliability.py` | **New:** `compute_run_icc()`, `compute_timepoint_icc()` |
-| `pyproject.toml` | Add `reliability = ["pyrelimri>=2.2.3"]` optional dep group |
-
----
-
-## 9. What Stays the Same
-
-- ElasticNet logistic regression with identical hyperparameter space
-- Binary classification of condition1 vs condition0
-- Subject-level train/test splitting (80/20, `random_state=42`)
-- Neural signature score as `P(y=1|cond1) - P(y=1|cond0)`
-- Missing data handling (drop high-missingness columns, drop subjects with any NaN)
-- Model serialization via joblib
-
----
-
-## 10. Verification Strategy
-
-After implementing the Priority 1 and Priority 2a changes, reproduce the N-Back
-`2b-0b` contrast at baseline as a reference case:
-
-1. Load the same ABCD data used by `brain_signature` (processed parquet files)
-2. Construct `NeuralSignatureDataset` with the same covariate columns that
-   `brain_signature` residualizes (age, sex, site, scanner, MID/SST/N-Back motion)
-3. Fit `NeuralSignature` and call `compute_haufe_features()`
-4. Compare output to the saved neural signature CSV written by `brain_signature`
-   (`models/neuralsig/` directory)
-5. Expected: Pearson *r* > 0.95 for Haufe maps; *r* > 0.90 for per-subject
-   signature scores (residual difference due to CV strategy)
+Expected: high but not perfect correlation of Haufe maps and of scores. The
+remaining differences come from the random search samples, and from the test
+split, which uses a different random number generator.
